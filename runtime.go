@@ -44,7 +44,7 @@ type Module struct {
 func (r *Runtime) Eval(ctx context.Context, filename string, src []byte) (*Module, error) {
 	return run(ctx, r.config, filename, func(thread *starlark.Thread) (*Module, error) {
 		// ExecFileOptions freezes the globals after module initialization.
-		globals, err := starlark.ExecFileOptions(&syntax.FileOptions{}, thread, filename, src, starlark.StringDict{})
+		globals, err := starlark.ExecFileOptions(&syntax.FileOptions{}, thread, filename, src, predeclared())
 		if err != nil {
 			return nil, err
 		}

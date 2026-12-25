@@ -1,6 +1,6 @@
 # Implementation plan: first Starlark binding
 
-Status: PRs 1–2 implemented and verified; PRs 3–6 planned. Scope and rationale: [initial design](INITIAL-DESIGN.md).
+Status: PRs 1–4 implemented and verified; PRs 5–6 planned. Scope and rationale: [initial design](INITIAL-DESIGN.md).
 The six PRs below are review units, not Git instructions. The maintainer handles
 all Git operations. Each PR builds on the previous one and includes its tests.
 
@@ -13,7 +13,7 @@ all Git operations. Each PR builds on the previous one and includes its tests.
 | Box | 5 | Create spacers and recover a native box. |
 | Box | 6 | Pack boxes and run the complete example. |
 
-Keep one Go package. PRs 1–4 need no typesetting dependencies. PRs 5–6 use
+Use the internal packages in the [overall design](OVERALL-DESIGN.md). PRs 1–4 need no typesetting dependencies. PRs 5–6 use
 `tyse-api/compose` without the TySE executable, fonts, templates or PDF output.
 For **every PR**, run `gofmt` on changed Go files, `go test ./...` and
 `go vet ./...` from the module root. Review exported names and Go documentation,
@@ -62,17 +62,17 @@ in the same module. Confirm the second call has fresh execution state. Run
 
 ### PR 3 — Introduce the immutable `Length` value
 
-- [ ] Confirm the proposed private `float64` CSS-pixel representation. In
-  `length.go`, centralise conversions using 1 inch = 96 px = 72 bp = 25.4 mm.
+- [x] Confirm the proposed private `float64` CSS-pixel representation. In
+  `internal/dimen/length.go`, centralise conversions using 1 inch = 96 px = 72 bp = 25.4 mm.
   Register `mm`, `cm`, `inch`, `bp` and `px` as constructors and expose the
   same names as read-only numeric attributes. Defer `pt`.
-- [ ] Accept finite signed integer and float inputs. Reject invalid arguments,
+- [x] Accept finite signed integer and float inputs. Reject invalid arguments,
   oversized integers and non-finite conversion results. Do not narrow to
   `float32` here.
-- [ ] Implement the Starlark value operations, including display, truth,
+- [x] Implement the Starlark value operations, including display, truth,
   freezing, exact canonical equality, ordering and hashing. Document zero
   truth and ensure equal lengths hash alike, including positive and negative zero.
-- [ ] In `length_test.go`, cover each unit, fractions, negatives, attribute
+- [x] In `length_test.go`, cover each unit, fractions, negatives, attribute
   assignment failure, wrong argument types and cross-unit dictionary lookup.
   Use tolerances for conversion checks, not for equality or hashing.
 
@@ -81,13 +81,13 @@ Starlark dictionary keyed by `inch(1)` can be read with `px(96)`.
 
 ### PR 4 — Add dimensionally valid arithmetic
 
-- [ ] Implement unary negation, length addition and subtraction, scalar
+- [x] Implement unary negation, length addition and subtraction, scalar
   multiplication in both orders, scalar division and length ratios. Reuse
   PR 3's finite-value checks for results, including numerical ratios.
-- [ ] Test the operator table in `length_test.go` with integer and float
+- [x] Test the operator table in `arithmetic_test.go` with integer and float
   scalars. Reject mixed addition, length products, scalar divided by length,
   zero divisors and overflow. Check errors through the runtime, not only Go helpers.
-- [ ] Add a runnable Go example that evaluates the following script and calls
+- [x] Add a runnable Go example that evaluates the following script and calls
   `measurements()` so the test needs no direct access to module globals.
 
 ```python
