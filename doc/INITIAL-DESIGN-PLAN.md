@@ -1,6 +1,6 @@
 # Implementation plan: first Starlark binding
 
-Status: PRs 1–4 implemented and verified; PRs 5–6 planned. Scope and rationale: [initial design](INITIAL-DESIGN.md).
+Status: PRs 1–6 implemented and verified. Scope and rationale: [initial design](INITIAL-DESIGN.md).
 The six PRs below are review units, not Git instructions. The maintainer handles
 all Git operations. Each PR builds on the previous one and includes its tests.
 
@@ -104,17 +104,17 @@ using `mm(1) + 1` fails at the offending line with a useful operand diagnostic.
 
 ### PR 5 — Bind empty boxes and spacers
 
-- [ ] Add `tyse-api/compose` and resolve its sibling dependencies using the
+- [x] Add `tyse-api/compose` and resolve its sibling dependencies using the
   development setup for these repositories. Go does not inherit dependency
   modules' `replace` directives. Document required checkouts in the README.
-- [ ] In `box.go`, wrap immutable `compose.Box`. Read `width`, `height` and
+- [x] In `box.go`, wrap immutable `compose.Box`. Read `width`, `height` and
   `baseline` from `BoxInfo`. Expose lengths, or `None` for an absent baseline.
   Provide checked extraction of a native box from a script result.
-- [ ] Introduce the `compose` namespace with `empty_box`, `hspace` and `vspace`.
+- [x] Introduce the `compose` namespace with `empty_box`, `hspace` and `vspace`.
   Require lengths. Reject negative and out-of-range dimensions before narrowing
   to `float32` CSS pixels, including negatives that would round to zero.
   Delegate construction to Go and preserve errors with script call context.
-- [ ] In `box_test.go`, compare each constructor with its direct Go equivalent.
+- [x] In `box_test.go`, compare each constructor with its direct Go equivalent.
   Test read-only attributes, wrong result types, bare numbers, negative and
   oversized inputs. Use a native fixture for a present zero baseline; do not
   add a script constructor just for that test.
@@ -125,17 +125,17 @@ present-zero baselines yield `None` and `px(0)` respectively.
 
 ### PR 6 — Pack boxes and demonstrate the complete binding
 
-- [ ] Bind variadic `compose.hbox` and `compose.vbox`. Preserve argument order,
+- [x] Bind variadic `compose.hbox` and `compose.vbox`. Preserve argument order,
   identify invalid child arguments and delegate packing and validation to
   `compose.HBox` and `compose.VBox`. Follow native behaviour for empty input.
-- [ ] Compare horizontal, vertical and nested groups with direct Go composition.
+- [x] Compare horizontal, vertical and nested groups with direct Go composition.
   Use unequal children to exercise alignment. Cover a non-box among valid
   arguments and verify that the traceback identifies the script call.
-- [ ] Put the design's `spaced_pair` and `example` functions in
+- [x] Put the design's `spaced_pair` and `example` functions in
   `testdata/spaced_pair.star`. In `example_test.go`, supply the fixture bytes,
   call `example()` and extract the native result. Reuse the fixture in a test
   comparing the result with direct Go composition at `float32` precision.
-- [ ] Link the fixture and runnable Go example from the README. List supported
+- [x] Link the fixture and runnable Go example from the README. List supported
   names, unit conventions and execution limits. Review the public surface for
   accidental dependencies on `tyse` or engine internals.
 
@@ -145,6 +145,8 @@ the Go host supplies the bytes.
 
 ## After PR 6
 
-Record any public API gaps and choose a real `tyse-api` content example for the
-next design discussion. Reusable content, callbacks and template or frame access
-are not prerequisites for this plan.
+No public API gaps were found for the five finished-box operations. The binding
+uses `tyse-api/compose` without importing TySE or engine internals. For the next
+design discussion, start with the paragraph measurement example in
+`tyse-api/compose/example_test.go` to identify which preparation services the
+host must supply. This does not require template or frame access.

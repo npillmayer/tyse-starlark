@@ -63,3 +63,47 @@ def overflow(): return px(1e308) * 10
 		}
 	}
 }
+
+func TestBoxEnvironment(t *testing.T) {
+	const src = `def spacer(): return compose.hspace(inch(1))
+def inspect():
+    b = compose.empty_box(bp(12), compose.vspace(bp(9)).height)
+    return type(b) == "Box" and b.width == px(16) and b.height == px(12) and b.baseline == None
+def change():
+    b = spacer()
+    b.width = mm(1)
+def invalid(): return compose.hspace(px(-1))
+`
+	rt := tysestar.NewRuntime(tysestar.Config{})
+	mod, err := rt.Eval(t.Context(), "spacers.star", []byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := mod.Call(t.Context(), "spacer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := tysestar.AsBox(result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info, ok := b.Info(); !ok || info.Width != 96 || info.Height != 0 {
+		t.Errorf("expected 96 × 0 CSS pixels, got %+v", info)
+	}
+	if got, err := mod.Call(t.Context(), "inspect"); err != nil || got != starlark.True {
+		t.Errorf("inspect: %v, %v", got, err)
+	}
+	for name, location := range map[string]string{"change": "spacers.star:7:", "invalid": "spacers.star:8:"} {
+		if _, err := mod.Call(t.Context(), name); err == nil || !strings.Contains(err.Error(), location) {
+			t.Errorf("%s: want error at %s, got %v", name, location, err)
+		}
+	}
+}
+
+func TestAsBoxRejectsNonBoxes(t *testing.T) {
+	for _, v := range []starlark.Value{nil, starlark.None, starlark.String("Box")} {
+		if b, err := tysestar.AsBox(v); err == nil || b.Valid() {
+			t.Errorf("accepted %v", v)
+		}
+	}
+}

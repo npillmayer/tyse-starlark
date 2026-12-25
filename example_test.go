@@ -2,6 +2,7 @@ package tysestar_test
 
 import (
 	"context"
+	_ "embed"
 	"fmt"
 
 	"github.com/npillmayer/tyse-starlark"
@@ -31,4 +32,29 @@ def measurements():
 	// Output:
 	// Column: 82.5 mm
 	// Ratio: 2.0
+}
+
+//go:embed testdata/spaced_pair.star
+var spacedPair []byte
+
+func ExampleAsBox() {
+	ctx := context.Background()
+	rt := tysestar.NewRuntime(tysestar.Config{MaxSteps: 100_000})
+	mod, err := rt.Eval(ctx, "spaced_pair.star", spacedPair)
+	if err != nil {
+		panic(err)
+	}
+	result, err := mod.Call(ctx, "example")
+	if err != nil {
+		panic(err)
+	}
+	box, err := tysestar.AsBox(result)
+	if err != nil {
+		panic(err)
+	}
+	info, _ := box.Info()
+	const mmPerPixel = 25.4 / 96
+	fmt.Printf("%.1f × %.1f mm\n", float64(info.Width)*mmPerPixel, float64(info.Height)*mmPerPixel)
+	// Output:
+	// 55.0 × 15.0 mm
 }

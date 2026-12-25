@@ -62,9 +62,50 @@ Bare numbers cannot be added to lengths. Length products, scalar divided by
 length, floor division and modulo are unsupported. Division by zero, non-finite
 scalars and overflow raise evaluation errors.
 
+## Finished boxes and spacers
+
+The `compose` namespace creates finished, immutable boxes. They reserve space
+without painting anything. All dimensions must be nonnegative `Length` values
+within the layout engine's `float32` range, not bare numbers.
+
+```python
+def spacer():
+    return compose.hspace(inch(1))    # 96 × 0 CSS pixels
+
+vertical = compose.vspace(height=mm(4))  # zero width
+panel = compose.empty_box(width=mm(80), height=vertical.height)
+```
+
+Read `box.width`, `box.height` and `box.baseline` as lengths. An absent baseline
+is `None`, distinct from `px(0)`. Measurements reflect layout precision. To
+recover a native `compose.Box` in Go, pass a successful `Module.Call` result to
+`box, err := tysestar.AsBox(result)` and check the error before using `box.Info()`.
+
+### Packing boxes
+
+`compose.hbox(*boxes)` packs boxes left to right with their tops aligned.
+`compose.vbox(*boxes)` packs them top to bottom with their left edges aligned.
+Both accept positional boxes in order and preserve nested groups. Use `*items`
+to unpack a list. A gap must be a spacer box, not a bare length.
+
+```python
+def spaced_pair(left, right, gap):
+    return compose.hbox(left, compose.hspace(gap), right)
+```
+
+The [complete script](testdata/spaced_pair.star) combines two boxes with a
+5 mm gap. The [Go example](example_test.go) embeds the script, calls `example()`
+and extracts a native box measuring approximately 55 × 15 mm. Run it with
+`go test . -run '^ExampleAsBox$' -v`. This checks allocation, not PDF rendering.
+
 ## Development
 
-From the module root, with Go 1.27.4 or newer:
+Use Go 1.27.4 or newer. The local replacements in [go.mod](go.mod) expect
+sibling checkouts of `tyse-api`, `arithm`, `cords`, `css-box-layout`, `khipu`,
+`opentype`, `pagelayout`, `schuko`, `tree`, `typography`, `uax` and `w3c-dom`.
+The composition tests need no fonts, page templates or TySE executable.
+
+From the module root:
 
 ```sh
 go test ./... -run Example -v
