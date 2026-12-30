@@ -98,6 +98,19 @@ The [complete script](testdata/spaced_pair.star) combines two boxes with a
 and extracts a native box measuring approximately 55 × 15 mm. Run it with
 `go test . -run '^ExampleAsBox$' -v`. This checks allocation, not PDF rendering.
 
+## Borrowed formatter inputs (internal)
+
+A `Box` is a finished allocation. A `Content` handle identifies one input
+that the host lends to a script for a single call. Two slots have distinct
+identities even if they refer to the same native input. A later call cannot
+reuse an earlier handle.
+
+The [interpreter tests](content_test.go) pass an ordered tuple of handles to
+Starlark and recover the exact native input selected by the script. Returning
+`Content` is a test of the [binding](internal/formatter/scope.go), not a
+formatter return type. There is no public constructor or request adapter yet.
+The next step is to let a formatter measure its inputs during the call.
+
 ## Development
 
 Use Go 1.27.4 or newer. The local replacements in [go.mod](go.mod) expect
@@ -110,5 +123,6 @@ From the module root:
 ```sh
 go test ./... -run Example -v
 go test ./...
+go test -race ./...
 go vet ./...
 ```
