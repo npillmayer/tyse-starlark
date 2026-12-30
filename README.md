@@ -164,7 +164,10 @@ narrower. It preserves the native child at the origin without scaling or
 clipping. The host box must match `r.width` exactly. Descendants can still
 overflow; the surrounding fitter decides whether the result fits.
 
-### Stack and responsive examples
+### From a stack to a typography-dependent layout
+
+These three scripts are local examples, not built-ins or a standard library.
+Each uses the same Go factory and the same two callbacks.
 
 The [stack](testdata/stack.star) uses the larger child requirement for each
 intrinsic bound. Its vertical spacer adds height, not width:
@@ -181,7 +184,36 @@ The [responsive formatter](testdata/responsive.star) stacks below 100 mm.
 At or above 100 mm, if the offer exceeds the gap, it divides the remaining
 width equally. Each track must accommodate the larger child requirement.
 For 76 and 112 px blocks with a 12 px gap, the minimum is 112 px in a stack
-and 236 px in a row. Run both examples with:
+and 236 px in a row.
+
+The [labelled showcase](testdata/labelled.star) replaces the fixed breakpoint
+and equal tracks with a decision based on measured content. Its `plan(r)`
+helper measures both inputs and reserves the label's natural width (its
+`max_content`, without soft wrapping). The description gets the remainder:
+
+```python
+natural = a.max_content
+remaining = compose.remaining(r.width, natural, r.params.gap)
+row = (natural > px(0) and 3 * natural <= r.width and
+       remaining > px(0) and remaining >= b.min_content)
+```
+
+Otherwise, both blocks get the full width and the gap becomes vertical.
+`intrinsic` and `compose_box` share the helper, not its result: they may run
+in either order with different offers. The script chooses the arrangement;
+Go typesets the paragraphs and preserves overflow even when an unbreakable
+word is wider than its assigned track.
+
+The one-third rule selects a row but does **not** set its intrinsic minimum.
+With the same fixed blocks, a row needs only 76 + 12 + 112 = 200 px, yet the
+script waits until 228 px to put the label beside the description:
+
+| Offer | Arrangement | Intrinsic minimum | Finished box |
+| ---: | --- | ---: | ---: |
+| 220 px | Stack | 112 px | 220 × 32 px |
+| 228 px | Row | 200 px | 228 × 10 px |
+
+Run all three [executable examples](example_test.go) without fonts:
 
 ```sh
 go test . -run '^ExampleModule_TwoBlockFormatter_' -v -count=1
@@ -199,7 +231,8 @@ offers. The adapter rejects a mismatched width instead of stretching it.
 The factory returns an error matching `tysestar.ErrLookup` for a missing or
 non-callable export. Argument mismatches surface only when invoked. A negative
 or non-finite gap matches `compose.ErrInvalidRequest` at invocation. Wrong
-result types and incorrect host widths match `compose.ErrInvalidExtensionOutput`.
+result types, unrepresentable extents and incorrect host widths match
+`compose.ErrInvalidExtensionOutput`.
 A native service failure aborts the trial and preserves its cause alongside
 the script traceback. Use `errors.Is` and `errors.As` to inspect failures.
 
@@ -212,16 +245,17 @@ fixtures, relative to the module root:
 - `../tytui/demo/testdata/tables/fonts/GentiumPlus-Bold.ttf`
 
 ```sh
-go test . -run '^Test(Labelled|Responsive)Typography$' -v -count=1
+go test . -run '^Test(Labelled|LabelledScript|Responsive)Typography$' -v -count=1
 ```
 
-Check for `PASS` rather than `SKIP`: both tests skip if either font is missing.
+Check for `PASS` rather than `SKIP`: these tests skip if either font is missing.
 The [responsive test](responsive_test.go) compares native and scripted geometry,
 retained paragraphs and reflow at 720, 180 and 720 px on the same inputs.
 
-Separately, the labelled measurement probe uses 20 px text and a 12 px gap.
-It compares each child's
-measurements with native results and selects the following arrangements:
+The [labelled typography tests](labelled_typography_test.go) run the complete
+script with 20 px text and a 12 px gap. They compare intrinsic widths against
+reference values and finished boxes against native layouts constructed from
+explicit track widths on the same prepared inputs:
 
 | Offer | Label | Weight | Expected arrangement |
 | ---: | --- | ---: | --- |
@@ -231,17 +265,17 @@ measurements with native results and selects the following arrangements:
 | 220 px | Requires | 700 | Stack |
 
 At 220 px the regular label measures about 71.36 px and the bold label
-76.64 px. Only the regular label fits the one-third limit. These fixtures
-check measurement and policy away from rounding boundaries, not child
-placement, pagination or PDF output.
+76.64 px. Only the regular label fits the one-third limit. The tests also check
+wrapped labels, retained paragraphs, text bounds and an overflowing word.
+They do not require application integration, pagination or PDF output.
 
 ## Development
 
 Use Go 1.27.4 or newer. The local replacements in [go.mod](go.mod) expect
 sibling checkouts of `tyse-api`, `arithm`, `cords`, `css-box-layout`, `khipu`,
 `opentype`, `pagelayout`, `schuko`, `tree`, `typography`, `uax` and `w3c-dom`.
-Typography and some integrity tests use the optional fonts. No test needs page templates
-or the TySE executable.
+Typography and some integrity tests use the optional fonts. No test needs
+page templates or the TySE executable.
 
 From the module root:
 

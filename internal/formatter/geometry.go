@@ -5,6 +5,7 @@ import (
 	"math"
 	"slices"
 
+	"github.com/npillmayer/tyse-api/compose"
 	"github.com/npillmayer/tyse-starlark/internal/dimen"
 	"go.starlark.net/starlark"
 )
@@ -24,7 +25,7 @@ func geometry(name, a, b, c string, op func(float32, float32, float32) float32) 
 		}
 		width := op(float32(x.Pixels()), float32(y.Pixels()), float32(z.Pixels()))
 		if width > math.MaxFloat32 {
-			return nil, fmt.Errorf("%s: combined width exceeds float32 range", name)
+			return nil, fmt.Errorf("%s: combined width exceeds float32 range: %w", name, compose.ErrInvalidExtensionOutput)
 		}
 		return dimen.FromPixels(float64(width))
 	})

@@ -67,6 +67,9 @@ var stack []byte
 //go:embed testdata/responsive.star
 var responsive []byte
 
+//go:embed testdata/labelled.star
+var labelled []byte
+
 func exampleBlock(width float32) compose.Content {
 	box, err := compose.EmptyBox(width, 10)
 	if err != nil {
@@ -79,7 +82,7 @@ func exampleBlock(width float32) compose.Content {
 	return item
 }
 
-func runFormatter(name string, src []byte) {
+func runFormatter(name string, src []byte, offers ...float32) {
 	ctx := context.Background()
 	rt := tysestar.NewRuntime(tysestar.Config{MaxSteps: 100_000})
 	mod, err := rt.Eval(ctx, name, src)
@@ -104,7 +107,7 @@ func runFormatter(name string, src []byte) {
 			panic(err)
 		}
 	}()
-	for _, width := range []float32{360, 480} {
+	for _, width := range offers {
 		req := layout.ContainerRequest{Width: width}
 		widths, err := exec.Intrinsic(ctx, pair, req)
 		if err != nil {
@@ -120,15 +123,23 @@ func runFormatter(name string, src []byte) {
 }
 
 func ExampleModule_TwoBlockFormatter_stack() {
-	runFormatter("stack.star", stack)
+	runFormatter("stack.star", stack, 360, 480)
 	// Output:
 	// stack.star: minimum 112 px, box 360 × 32 px
 	// stack.star: minimum 112 px, box 480 × 32 px
 }
 
 func ExampleModule_TwoBlockFormatter_responsive() {
-	runFormatter("responsive.star", responsive)
+	runFormatter("responsive.star", responsive, 360, 480)
 	// Output:
 	// responsive.star: minimum 112 px, box 360 × 32 px
 	// responsive.star: minimum 236 px, box 480 × 10 px
+}
+
+func ExampleModule_TwoBlockFormatter_labelled() {
+	// The 76 px label first fits the one-third limit at 228 px.
+	runFormatter("labelled.star", labelled, 220, 228)
+	// Output:
+	// labelled.star: minimum 112 px, box 220 × 32 px
+	// labelled.star: minimum 200 px, box 228 × 10 px
 }
