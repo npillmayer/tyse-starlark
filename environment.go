@@ -4,6 +4,7 @@ import (
 	"github.com/npillmayer/tyse-api/compose"
 	"github.com/npillmayer/tyse-starlark/internal/boxes"
 	"github.com/npillmayer/tyse-starlark/internal/dimen"
+	"github.com/npillmayer/tyse-starlark/internal/formatter"
 	"go.starlark.net/starlark"
 	"go.starlark.net/starlarkstruct"
 )
@@ -11,7 +12,14 @@ import (
 // predeclared assembles the TySE vocabulary for one module evaluation.
 func predeclared() starlark.StringDict {
 	env := dimen.Builtins()
-	env["compose"] = &starlarkstruct.Module{Name: "compose", Members: boxes.Builtins()}
+	members := boxes.Builtins()
+	for name, fn := range formatter.Builtins() {
+		if _, exists := members[name]; exists {
+			panic("duplicate compose built-in: " + name)
+		}
+		members[name] = fn
+	}
+	env["compose"] = &starlarkstruct.Module{Name: "compose", Members: members}
 	return env
 }
 

@@ -107,3 +107,50 @@ func TestAsBoxRejectsNonBoxes(t *testing.T) {
 		}
 	}
 }
+
+func TestIntrinsicWidths(t *testing.T) {
+	const src = `
+w = compose.widths(max_content=inch(1), min_content=bp(36))
+def pair(): return w
+def check():
+    zero = compose.widths(px(0), px(0))
+    rounded = compose.widths(px(1), px(1.00000001))
+    return (w.min_content == px(48) and w.max_content == px(96) and
+            w == compose.widths(px(48), px(96)) and w != zero and
+            rounded.max_content == px(1) and rounded == compose.widths(px(1), px(1)))
+def change():
+    w.min_content = px(0)
+`
+	rt := tysestar.NewRuntime(tysestar.Config{})
+	mod, err := rt.Eval(t.Context(), "widths.star", []byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mod.Call(t.Context(), "change"); err == nil {
+		t.Error("min_content should be read-only")
+	}
+	if v, err := mod.Call(t.Context(), "check"); err != nil || v != starlark.True {
+		t.Errorf("widths check: %v, %v", v, err)
+	}
+	v, err := mod.Call(t.Context(), "pair")
+	if err != nil || v.Type() != "IntrinsicWidths" || v.String() != "IntrinsicWidths(min_content=px(48), max_content=px(96))" {
+		t.Errorf("pair: %v, %v", v, err)
+	}
+}
+
+func TestInvalidIntrinsicWidths(t *testing.T) {
+	rt := tysestar.NewRuntime(tysestar.Config{})
+	for args, want := range map[string]string{
+		"1, px(2)":              "Length",
+		"px(1), 2":              "Length",
+		"px(-1), px(2)":         "0 <= min_content",
+		"px(2), px(1)":          "min_content <= max_content",
+		"px(1.00000001), px(1)": "min_content <= max_content",
+		"px(1), px(1e40)":       "float32",
+	} {
+		src := []byte("w = compose.widths(" + args + ")")
+		if _, err := rt.Eval(t.Context(), "invalid.star", src); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: expected %q, got %v", src, want, err)
+		}
+	}
+}

@@ -42,6 +42,11 @@ func contentFixture(t *testing.T) (*tysestar.Module, []compose.Content) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return mod, formatterInputs(t)
+}
+
+func formatterInputs(t *testing.T) []compose.Content {
+	t.Helper()
 	var inputs []compose.Content
 	for _, width := range []float32{20, 30} {
 		box, err := compose.EmptyBox(width, 10)
@@ -54,7 +59,7 @@ func contentFixture(t *testing.T) (*tysestar.Module, []compose.Content) {
 		}
 		inputs = append(inputs, item)
 	}
-	return mod, inputs
+	return inputs
 }
 
 func callContent(t *testing.T, mod *tysestar.Module, inputs []compose.Content, name string, extra ...starlark.Value) (compose.Content, starlark.Value, error) {

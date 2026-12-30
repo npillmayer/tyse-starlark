@@ -26,9 +26,11 @@ var ErrClosed = errors.New("formatter scope is closed")
 // Scope preserves the original item handles and slot order for one callback.
 // Use it synchronously and do not copy it. The zero value is closed.
 type Scope struct {
-	items   []compose.Content
-	owner   *invocation
-	handles starlark.Tuple
+	items    []compose.Content
+	owner    *invocation
+	handles  starlark.Tuple
+	services compose.MeasurementServices
+	failure  error // First measurement failure; do not retry in this scope.
 }
 
 // NewScope snapshots the slots admitted by compose.Execution. The formatter
