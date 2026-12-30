@@ -154,3 +154,33 @@ func TestInvalidIntrinsicWidths(t *testing.T) {
 		}
 	}
 }
+
+func TestLayoutGeometry(t *testing.T) {
+	const src = `
+def check():
+    rest = compose.remaining(total=inch(1), gap=px(12), first=bp(18))
+    tiny = px(1e-30)
+    return (rest == px(60) and compose.extent(px(24), px(12), rest) == inch(1) and
+            compose.extent(px(1), tiny, px(0)) > px(1) and
+            compose.remaining(px(1), px(0), tiny) < px(1) and
+            px(1) + tiny == px(1))
+`
+	rt := tysestar.NewRuntime(tysestar.Config{})
+	mod, err := rt.Eval(t.Context(), "geometry.star", []byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := mod.Call(t.Context(), "check"); err != nil || got != starlark.True {
+		t.Fatalf("geometry: %v, %v", got, err)
+	}
+	for _, expr := range []string{
+		"extent(px(1), 0, px(2))",
+		"remaining(px(1), px(-1), px(0))",
+		"remaining(px(1e40), px(1), px(0))",
+		"extent(px(3e38), px(0), px(3e38))",
+	} {
+		if _, err := rt.Eval(t.Context(), "invalid.star", []byte("x = compose."+expr)); err == nil {
+			t.Errorf("accepted %s", expr)
+		}
+	}
+}

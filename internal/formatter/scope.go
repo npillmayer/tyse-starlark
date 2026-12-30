@@ -1,8 +1,8 @@
 // Package formatter binds borrowed inputs to a single Starlark invocation.
 //
-// For each measurement trial, open a fresh [Scope] with [NewMeasureRequest]
-// and defer [Scope.Close]. Pass the request to the script and check
-// [Scope.CallError] before accepting its result with [UnwrapWidths].
+// For each trial, open a fresh [Scope] with [NewMeasureRequest] or
+// [NewComposeRequest] and defer [Scope.Close]. Pass the request to the script
+// and check [Scope.CallError] before accepting its result.
 // Closing the scope invalidates requests and saved methods, not the caller's
 // native inputs or the immutable width pairs returned by [WrapWidths].
 //
@@ -33,7 +33,8 @@ type Scope struct {
 	handles  starlark.Tuple
 	ctx      context.Context
 	services compose.MeasurementServices
-	failure  error // First measurement failure; do not retry in this scope.
+	layout   compose.LayoutServices // Granted only for composition trials.
+	failure  error                  // First service failure; do not retry in this scope.
 }
 
 // NewScope snapshots the slots admitted by compose.Execution. The formatter

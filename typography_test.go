@@ -17,7 +17,7 @@ import (
 )
 
 // The same Gentium Plus faces and 20 px size as tyse-api's labelled example.
-func gentiumService(t *testing.T) *compose.LayoutService {
+func gentiumBackend(t *testing.T) *prep.Backend {
 	t.Helper()
 	fonts := glyphot.Services{}
 	load := func(path string) glyphing.FaceEntry {
@@ -47,7 +47,12 @@ func gentiumService(t *testing.T) *compose.LayoutService {
 	if err != nil {
 		t.Fatal(err)
 	}
-	service, err := compose.NewTextService(backend, prep.FittingAdapter())
+	return backend
+}
+
+func gentiumService(t *testing.T) *compose.LayoutService {
+	t.Helper()
+	service, err := compose.NewTextService(gentiumBackend(t), prep.FittingAdapter())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,14 +77,14 @@ func prepareParagraph(t *testing.T, service *compose.LayoutService, text string,
 	return item
 }
 
-// Ordinary subtraction suffices for these fixtures away from rounding boundaries.
+// Use layout-precision geometry for both the decision and the row bounds.
 const labelledProbe = `
 def intrinsic(r):
     label, description = r.items
     a = r.intrinsic(label)
     b = r.intrinsic(description)
     natural = a.max_content
-    available = r.width - natural - r.params.gap
+    available = compose.remaining(r.width, natural, r.params.gap)
     row = (natural > px(0) and 3 * natural <= r.width and
            available > px(0) and available >= b.min_content)
     return `
@@ -92,7 +97,7 @@ func probeWidths(t *testing.T, service *compose.LayoutService, pair compose.Cont
 	if err != nil {
 		t.Fatal(err)
 	}
-	callback := measurementOnly{twoBlockFormatter{module: mod, gap: 12}}
+	callback := twoBlockFormatter{module: mod, gap: 12}
 	exec, err := compose.NewExecution(compose.ExecutionConfig{
 		Services:   []*compose.LayoutService{service},
 		Formatters: []compose.FormatterBinding{{Container: pair, Callback: callback}},
@@ -107,10 +112,11 @@ func probeWidths(t *testing.T, service *compose.LayoutService, pair compose.Cont
 	return got
 }
 
+const fixtureDescription = "A working installation of Go and access to the application's configuration directory."
+
 func TestLabelledTypography(t *testing.T) {
 	service := gentiumService(t)
-	const description = "A working installation of Go and access to the application's configuration directory."
-	body := prepareParagraph(t, service, description, 400)
+	body := prepareParagraph(t, service, fixtureDescription, 400)
 	for _, tc := range []struct {
 		label          string
 		weight         int
@@ -149,7 +155,8 @@ func TestLabelledTypography(t *testing.T) {
 
 func checkArrangement(t *testing.T, service *compose.LayoutService, pair compose.Container, offer float32, a, b layout.IntrinsicWidths, row bool) {
 	t.Helper()
-	const decision = `(compose.widths(natural + r.params.gap + b.min_content, natural + r.params.gap + b.max_content)
+	const decision = `(compose.widths(compose.extent(natural, r.params.gap, b.min_content),
+                           compose.extent(natural, r.params.gap, b.max_content))
             if row else compose.widths(max(a.min_content, b.min_content), max(a.max_content, b.max_content)))`
 	want := layout.IntrinsicWidths{MinContent: max(a.MinContent, b.MinContent), MaxContent: max(a.MaxContent, b.MaxContent)}
 	if row {

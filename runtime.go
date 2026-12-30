@@ -56,16 +56,24 @@ func (r *Runtime) Eval(ctx context.Context, filename string, src []byte) (*Modul
 // thread. Missing and non-callable globals return errors matching ErrLookup.
 func (m *Module) Call(ctx context.Context, name string, args ...starlark.Value) (starlark.Value, error) {
 	return run(ctx, m.config, name, func(thread *starlark.Thread) (starlark.Value, error) {
-		value, ok := m.globals[name]
-		if !ok {
-			return nil, fmt.Errorf("%w: module has no global %q", ErrLookup, name)
-		}
-		fn, ok := value.(starlark.Callable)
-		if !ok {
-			return nil, fmt.Errorf("%w: global %q is not callable (type %s)", ErrLookup, name, value.Type())
+		fn, err := m.lookup(name)
+		if err != nil {
+			return nil, err
 		}
 		return starlark.Call(thread, fn, starlark.Tuple(args), nil)
 	})
+}
+
+func (m *Module) lookup(name string) (starlark.Callable, error) {
+	value, ok := m.globals[name]
+	if !ok {
+		return nil, fmt.Errorf("%w: module has no global %q", ErrLookup, name)
+	}
+	fn, ok := value.(starlark.Callable)
+	if !ok {
+		return nil, fmt.Errorf("%w: global %q is not callable (type %s)", ErrLookup, name, value.Type())
+	}
+	return fn, nil
 }
 
 // run owns the thread and its cancellation hook for exactly one operation.

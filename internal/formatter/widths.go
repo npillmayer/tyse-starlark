@@ -13,7 +13,9 @@ import (
 // Builtins returns the formatter operations for the compose namespace.
 func Builtins() starlark.StringDict {
 	return starlark.StringDict{
-		"widths": starlark.NewBuiltin("compose.widths", newWidths),
+		"extent":    geometry("compose.extent", "first", "gap", "second", extent),
+		"remaining": geometry("compose.remaining", "total", "first", "gap", remaining),
+		"widths":    starlark.NewBuiltin("compose.widths", newWidths),
 	}
 }
 

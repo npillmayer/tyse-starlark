@@ -116,53 +116,92 @@ range. Equal bounds, including two zeros, are valid. The constructor checks
 ordering before rounding to layout precision. Attributes are read-only;
 equality compares the stored pair. Calculate with the lengths, not the pair.
 
-## Measuring borrowed content (internal)
+## Two-block formatters
 
-The [measurement adapter](formatter.go) calls `intrinsic(r)` with a fresh
-`MeasureRequest` for each trial. The host supplies two prepared inputs.
-This is an internal callback, not a script-loading option in the TySE CLI.
+Call `Module.TwoBlockFormatter` once after evaluating a trusted module. The
+factory has type `func(gap float32) compose.ContainerFormatter`. Reuse it for
+multiple occurrences, each with its own gap in CSS pixels. Each callback also
+implements `compose.IntrinsicFormatter`. This is a Go binding, not a CLI
+script loader.
+
+```go
+factory, err := mod.TwoBlockFormatter()
+if err != nil {
+    return err
+}
+binding := compose.FormatterBinding{Container: pair, Callback: factory(12)}
+```
+
+Register the binding with `compose.NewExecution` and close the execution
+when done. The [executable examples](example_test.go) use two fixed blocks
+and need no fonts. For standalone prepared text, register its layout service
+as well. For an authored interior, bind the exact ordered children of the
+host with `pair.BindInterior(host)`; the document fitter lends the services.
+
+### Callback contract
+
+Export `intrinsic(r)` returning `compose.widths(...)` and `compose_box(r)`
+returning a finished `Box`. The engine may call either first, repeat trials
+or resolve a different content width after measurement. Decide the arrangement
+from each fresh request, not from a previous trial.
 
 | Expression | Meaning |
 | --- | --- |
-| `r.width` | Containing width for this trial, as a `Length`. Zero is valid. A later layout offer may differ. |
-| `r.items` | Tuple of opaque `Content` handles in source order. |
-| `r.params.gap` | Read-only gap for this occurrence, as a `Length`. |
-| `r.intrinsic(item)` | Measure one of these inputs at `r.width` and return `IntrinsicWidths`. Repeated calls do not consume the input. |
+| `r.width` | Containing width for measurement (zero allowed), resolved content width for composition (positive). Both are `Length` values. |
+| `r.items` | Two opaque `Content` handles in source order. Slots remain distinct even for the same input. |
+| `r.params.gap` | Read-only `Length` for this occurrence. |
+| `r.intrinsic(item)` | Measure a supplied input at `r.width` without consuming it. Available in both callbacks. |
+| `r.layout_at(item, width)` | Composition only. Request a complete native layout at a positive `Length` and return a `Box`. |
 
-A `Content` handle identifies one input slot, not a finished `Box`. Two
-slots remain distinct even if they refer to the same native input. Scripts
-cannot construct or inspect handles, change the offer or lay out a child
-in this callback. The request, handles and saved methods expire on return,
-even on failure. Measured width pairs remain ordinary values.
+Requests, handles and borrowed methods expire on return, even on failure.
+Widths and finished boxes retain their values. You may discard trial layouts,
+but the returned tree must contain one intact result from this trial for each
+input, including empty inputs. `compose.Execution` checks coverage; a box with
+the same dimensions cannot replace the original.
 
-### Run the stack example
+`layout_at` reserves the assigned width even when the child is wider or
+narrower. It preserves the native child at the origin without scaling or
+clipping. The host box must match `r.width` exactly. Descendants can still
+overflow; the surrounding fitter decides whether the result fits.
 
-The [complete script](testdata/stack.star) reports the widths of a vertical
-stack. Each bound is the larger of the two child bounds. The gap contributes
-height, not width.
+### Stack and responsive examples
+
+The [stack](testdata/stack.star) uses the larger child requirement for each
+intrinsic bound. Its vertical spacer adds height, not width:
 
 ```python
-def intrinsic(r):
+def compose_box(r):
     label, description = r.items
-    a = r.intrinsic(label)
-    b = r.intrinsic(description)
-    return compose.widths(max(a.min_content, b.min_content),
-                          max(a.max_content, b.max_content))
+    top = r.layout_at(label, r.width)
+    bottom = r.layout_at(description, r.width)
+    return compose.vbox(top, compose.vspace(r.params.gap), bottom)
 ```
 
-The [dispatch test](formatter_test.go) embeds this file and calls it through
-`compose.Execution` with fixed inputs of 76 and 112 CSS pixels. Both result
-bounds must be 112 px. No fonts are needed.
+The [responsive formatter](testdata/responsive.star) stacks below 100 mm.
+At or above 100 mm, if the offer exceeds the gap, it divides the remaining
+width equally. Each track must accommodate the larger child requirement.
+For 76 and 112 px blocks with a 12 px gap, the minimum is 112 px in a stack
+and 236 px in a row. Run both examples with:
 
 ```sh
-go test . -run '^TestStackMeasurementDispatch$' -v -count=1
+go test . -run '^ExampleModule_TwoBlockFormatter_' -v -count=1
 ```
 
-Return an `IntrinsicWidths` pair, not a tuple, `Content` or `Box`. Missing
-or non-callable exports match `tysestar.ErrLookup`. Invalid return values
-match `compose.ErrInvalidExtensionOutput`. A native measurement failure
-aborts the trial. The adapter preserves the native cause alongside the
-script traceback so Go callers can use `errors.Is` and `errors.As`.
+### Precision and failures
+
+Ordinary `Length` arithmetic uses float64. Layout uses float32 CSS pixels.
+For nonnegative lengths in layout range, `compose.extent(first, gap, second)`
+rounds the total outward; `compose.remaining(total, first, gap)` rounds the
+unused width inward and clamps it at zero. `hbox` rounds after each advance,
+so even equal tracks may not pack exactly. The examples use exactly packable
+offers. The adapter rejects a mismatched width instead of stretching it.
+
+The factory returns an error matching `tysestar.ErrLookup` for a missing or
+non-callable export. Argument mismatches surface only when invoked. A negative
+or non-finite gap matches `compose.ErrInvalidRequest` at invocation. Wrong
+result types and incorrect host widths match `compose.ErrInvalidExtensionOutput`.
+A native service failure aborts the trial and preserves its cause alongside
+the script traceback. Use `errors.Is` and `errors.As` to inspect failures.
 
 ### Reproduce the typography checks
 
@@ -173,11 +212,15 @@ fixtures, relative to the module root:
 - `../tytui/demo/testdata/tables/fonts/GentiumPlus-Bold.ttf`
 
 ```sh
-go test . -run '^TestLabelledTypography$' -v -count=1
+go test . -run '^Test(Labelled|Responsive)Typography$' -v -count=1
 ```
 
-Check for `PASS` rather than `SKIP`: the test skips if either file is
-missing. With 20 px text and a 12 px gap, the script compares each child's
+Check for `PASS` rather than `SKIP`: both tests skip if either font is missing.
+The [responsive test](responsive_test.go) compares native and scripted geometry,
+retained paragraphs and reflow at 720, 180 and 720 px on the same inputs.
+
+Separately, the labelled measurement probe uses 20 px text and a 12 px gap.
+It compares each child's
 measurements with native results and selects the following arrangements:
 
 | Offer | Label | Weight | Expected arrangement |
@@ -197,7 +240,7 @@ placement, pagination or PDF output.
 Use Go 1.27.4 or newer. The local replacements in [go.mod](go.mod) expect
 sibling checkouts of `tyse-api`, `arithm`, `cords`, `css-box-layout`, `khipu`,
 `opentype`, `pagelayout`, `schuko`, `tree`, `typography`, `uax` and `w3c-dom`.
-Only the optional typography check needs fonts. No test needs page templates
+Typography and some integrity tests use the optional fonts. No test needs page templates
 or the TySE executable.
 
 From the module root:
