@@ -11,7 +11,7 @@ import (
 
 // NewMeasureRequest opens a scope and a measurement view of its inputs. The gap
 // belongs to the formatter occurrence, not the native measurement offer.
-// The caller must defer [Scope.Close] on success.
+// On success defer [Scope.Close] and check [Scope.CallError] after invocation.
 func NewMeasureRequest(r compose.MeasureRequest, gap float32) (*Scope, starlark.Value, error) {
 	width, err := dimen.FromPixels(float64(r.Width))
 	if err != nil || r.Width < 0 {
@@ -25,6 +25,7 @@ func NewMeasureRequest(r compose.MeasureRequest, gap float32) (*Scope, starlark.
 	if err != nil {
 		return nil, nil, err
 	}
+	scope.ctx = r.Context
 	scope.services = r.Services
 	params := starlarkstruct.FromStringDict(starlarkstruct.Default, starlark.StringDict{"gap": space})
 	return scope, &measureRequest{scope: scope, width: width, params: params}, nil
@@ -71,6 +72,14 @@ func (r *measureRequest) intrinsic(_ *starlark.Thread, fn *starlark.Builtin, arg
 	}
 	if s.failure != nil {
 		return nil, s.failure
+	}
+	// Thread cancellation is asynchronous. Do not start another measurement
+	// while the interpreter is still processing the cancellation signal.
+	if s.ctx != nil {
+		if err := s.ctx.Err(); err != nil {
+			s.failure = err
+			return nil, err
+		}
 	}
 	var item starlark.Value
 	if err := starlark.UnpackArgs(fn.Name(), args, kwargs, "item", &item); err != nil {

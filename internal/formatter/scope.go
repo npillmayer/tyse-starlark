@@ -1,9 +1,10 @@
 // Package formatter binds borrowed inputs to a single Starlark invocation.
 //
-// Create a fresh [Scope] for each call, including retries, and defer
-// [Scope.Close] immediately after successful construction. Pass [Scope.Items]
-// to the script and resolve any selected item through that same scope before
-// returning. Closing the scope releases its references, not the caller's inputs.
+// For each measurement trial, open a fresh [Scope] with [NewMeasureRequest]
+// and defer [Scope.Close]. Pass the request to the script and check
+// [Scope.CallError] before accepting its result with [UnwrapWidths].
+// Closing the scope invalidates requests and saved methods, not the caller's
+// native inputs or the immutable width pairs returned by [WrapWidths].
 //
 // Each Starlark Content value identifies one slot in one invocation. It holds
 // no native content or reference back to the scope. Freezing or retaining a
@@ -12,6 +13,7 @@
 package formatter
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -29,6 +31,7 @@ type Scope struct {
 	items    []compose.Content
 	owner    *invocation
 	handles  starlark.Tuple
+	ctx      context.Context
 	services compose.MeasurementServices
 	failure  error // First measurement failure; do not retry in this scope.
 }
@@ -80,8 +83,21 @@ func (s *Scope) Resolve(value starlark.Value) (compose.Content, error) {
 	return s.items[h.slot], nil
 }
 
-// Close releases the borrowed inputs and invalidates resolution. Repeated calls
-// have no effect.
+// CallError combines a script error with the first native service failure.
+// Check it before accepting a callback result and before [Scope.Close].
+func (s *Scope) CallError(err error) error {
+	if s.failure == nil || errors.Is(err, s.failure) {
+		return err
+	}
+	if err == nil {
+		return s.failure
+	}
+	// Some interpreter errors retain only the native diagnostic text.
+	return errors.Join(err, s.failure)
+}
+
+// Close releases the borrowed inputs, services and failure state. Retained
+// requests and methods expire. Repeated calls have no effect.
 func (s *Scope) Close() {
 	*s = Scope{}
 }

@@ -98,25 +98,107 @@ The [complete script](testdata/spaced_pair.star) combines two boxes with a
 and extracts a native box measuring approximately 55 × 15 mm. Run it with
 `go test . -run '^ExampleAsBox$' -v`. This checks allocation, not PDF rendering.
 
-## Borrowed formatter inputs (internal)
+## Intrinsic widths
 
-A `Box` is a finished allocation. A `Content` handle identifies one input
-that the host lends to a script for a single call. Two slots have distinct
-identities even if they refer to the same native input. A later call cannot
-reuse an earlier handle.
+`compose.widths(min_content, max_content)` constructs an immutable
+`IntrinsicWidths` value. The minimum describes how narrow the content can
+become using available breaks. The maximum describes its natural width
+without soft wrapping. Neither is the final width of a laid-out box.
 
-The [interpreter tests](content_test.go) pass an ordered tuple of handles to
-Starlark and recover the exact native input selected by the script. Returning
-`Content` is a test of the [binding](internal/formatter/scope.go), not a
-formatter return type. There is no public constructor or request adapter yet.
-The next step is to let a formatter measure its inputs during the call.
+```python
+bounds = compose.widths(bp(36), inch(1))
+minimum = bounds.min_content  # px(48)
+maximum = bounds.max_content  # px(96)
+```
+
+Both arguments must be finite, nonnegative `Length` values in float32
+range. Equal bounds, including two zeros, are valid. The constructor checks
+ordering before rounding to layout precision. Attributes are read-only;
+equality compares the stored pair. Calculate with the lengths, not the pair.
+
+## Measuring borrowed content (internal)
+
+The [measurement adapter](formatter.go) calls `intrinsic(r)` with a fresh
+`MeasureRequest` for each trial. The host supplies two prepared inputs.
+This is an internal callback, not a script-loading option in the TySE CLI.
+
+| Expression | Meaning |
+| --- | --- |
+| `r.width` | Containing width for this trial, as a `Length`. Zero is valid. A later layout offer may differ. |
+| `r.items` | Tuple of opaque `Content` handles in source order. |
+| `r.params.gap` | Read-only gap for this occurrence, as a `Length`. |
+| `r.intrinsic(item)` | Measure one of these inputs at `r.width` and return `IntrinsicWidths`. Repeated calls do not consume the input. |
+
+A `Content` handle identifies one input slot, not a finished `Box`. Two
+slots remain distinct even if they refer to the same native input. Scripts
+cannot construct or inspect handles, change the offer or lay out a child
+in this callback. The request, handles and saved methods expire on return,
+even on failure. Measured width pairs remain ordinary values.
+
+### Run the stack example
+
+The [complete script](testdata/stack.star) reports the widths of a vertical
+stack. Each bound is the larger of the two child bounds. The gap contributes
+height, not width.
+
+```python
+def intrinsic(r):
+    label, description = r.items
+    a = r.intrinsic(label)
+    b = r.intrinsic(description)
+    return compose.widths(max(a.min_content, b.min_content),
+                          max(a.max_content, b.max_content))
+```
+
+The [dispatch test](formatter_test.go) embeds this file and calls it through
+`compose.Execution` with fixed inputs of 76 and 112 CSS pixels. Both result
+bounds must be 112 px. No fonts are needed.
+
+```sh
+go test . -run '^TestStackMeasurementDispatch$' -v -count=1
+```
+
+Return an `IntrinsicWidths` pair, not a tuple, `Content` or `Box`. Missing
+or non-callable exports match `tysestar.ErrLookup`. Invalid return values
+match `compose.ErrInvalidExtensionOutput`. A native measurement failure
+aborts the trial. The adapter preserves the native cause alongside the
+script traceback so Go callers can use `errors.Is` and `errors.As`.
+
+### Reproduce the typography checks
+
+The [typography test](typography_test.go) uses two optional Gentium Plus
+fixtures, relative to the module root:
+
+- `../opentype/testdata/fonts/GentiumPlus-R.ttf`
+- `../tytui/demo/testdata/tables/fonts/GentiumPlus-Bold.ttf`
+
+```sh
+go test . -run '^TestLabelledTypography$' -v -count=1
+```
+
+Check for `PASS` rather than `SKIP`: the test skips if either file is
+missing. With 20 px text and a 12 px gap, the script compares each child's
+measurements with native results and selects the following arrangements:
+
+| Offer | Label | Weight | Expected arrangement |
+| ---: | --- | ---: | --- |
+| 360 px | Requires | 700 | Row |
+| 360 px | Operating system | 700 | Stack |
+| 220 px | Requires | 400 | Row |
+| 220 px | Requires | 700 | Stack |
+
+At 220 px the regular label measures about 71.36 px and the bold label
+76.64 px. Only the regular label fits the one-third limit. These fixtures
+check measurement and policy away from rounding boundaries, not child
+placement, pagination or PDF output.
 
 ## Development
 
 Use Go 1.27.4 or newer. The local replacements in [go.mod](go.mod) expect
 sibling checkouts of `tyse-api`, `arithm`, `cords`, `css-box-layout`, `khipu`,
 `opentype`, `pagelayout`, `schuko`, `tree`, `typography`, `uax` and `w3c-dom`.
-The composition tests need no fonts, page templates or TySE executable.
+Only the optional typography check needs fonts. No test needs page templates
+or the TySE executable.
 
 From the module root:
 

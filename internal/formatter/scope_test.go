@@ -132,3 +132,20 @@ func TestScopeExpiry(t *testing.T) {
 	}
 	checkForeign()
 }
+
+func TestScopeCallError(t *testing.T) {
+	cause := errors.New("native failure")
+	s := &Scope{failure: cause}
+	if s.CallError(nil) != cause || s.CallError(cause) != cause {
+		t.Fatal("lost or duplicated the native failure")
+	}
+	script := errors.New("script traceback")
+	err := s.CallError(script)
+	s.Close()
+	if !errors.Is(err, script) || !errors.Is(err, cause) {
+		t.Errorf("lost a cause after closing: %v", err)
+	}
+	if s.failure != nil || s.CallError(script) != script {
+		t.Error("closed scope retained failure state")
+	}
+}
