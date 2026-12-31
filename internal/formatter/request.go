@@ -16,12 +16,17 @@ type request struct {
 	scope  *Scope
 	width  dimen.Length
 	params *starlarkstruct.Struct
+	args   *arguments
 }
 
-func newRequest(ctx context.Context, items []compose.Content, services compose.MeasurementServices, width dimen.Length, gap float32) (request, error) {
-	space, err := dimen.FromPixels(float64(gap))
-	if err != nil || gap < 0 {
-		return request{}, fmt.Errorf("invalid formatter gap %g: %w", gap, compose.ErrInvalidRequest)
+func (b Binding) newRequest(ctx context.Context, items []compose.Content, services compose.MeasurementServices, width dimen.Length) (request, error) {
+	r := request{width: width}
+	if b.roles == nil {
+		space, err := dimen.FromPixels(float64(b.Gap))
+		if err != nil || b.Gap < 0 {
+			return request{}, fmt.Errorf("invalid formatter gap %g: %w", b.Gap, compose.ErrInvalidRequest)
+		}
+		r.params = starlarkstruct.FromStringDict(starlarkstruct.Default, starlark.StringDict{"gap": space})
 	}
 	scope, err := NewScope(items)
 	if err != nil {
@@ -29,23 +34,41 @@ func newRequest(ctx context.Context, items []compose.Content, services compose.M
 	}
 	scope.ctx = ctx
 	scope.services = services
-	params := starlarkstruct.FromStringDict(starlarkstruct.Default, starlark.StringDict{"gap": space})
-	return request{scope: scope, width: width, params: params}, nil
+	r.scope = scope
+	if b.roles != nil {
+		r.args, err = b.arguments(scope)
+		if err != nil {
+			scope.Close()
+			return request{}, err
+		}
+	}
+	return r, nil
 }
 
-func (*request) AttrNames() []string { return []string{"intrinsic", "items", "params", "width"} }
+func (r *request) AttrNames() []string {
+	if r.args != nil {
+		return []string{"args", "intrinsic", "items", "width"}
+	}
+	return []string{"intrinsic", "items", "params", "width"}
+}
 
 func (r *request) attr(kind, name string) (starlark.Value, error) {
 	if r.scope.owner == nil {
 		return nil, ErrClosed
 	}
 	switch name {
+	case "args":
+		if r.args != nil {
+			return r.args, nil
+		}
 	case "intrinsic":
 		return starlark.NewBuiltin(kind+".intrinsic", r.intrinsic), nil
 	case "items":
 		return r.scope.Items(), nil
 	case "params":
-		return r.params, nil
+		if r.params != nil {
+			return r.params, nil
+		}
 	case "width":
 		return r.width, nil
 	}

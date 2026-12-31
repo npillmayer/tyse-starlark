@@ -17,6 +17,7 @@ require (
 	github.com/davecgh/go-spew v1.1.1 // indirect
 	github.com/gorilla/css v1.0.0 // indirect
 	github.com/jolestar/go-commons-pool v2.0.0+incompatible // indirect
+	github.com/npillmayer/arithm v0.0.0 // indirect
 	github.com/npillmayer/cords v0.1.2-alpha.3 // indirect
 	github.com/npillmayer/opentype v0.0.0 // indirect
 	github.com/npillmayer/schuko v0.2.0-alpha.3.0.20261128202021-1177733594de // indirect

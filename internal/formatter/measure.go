@@ -12,11 +12,16 @@ import (
 // belongs to the formatter occurrence, not the native measurement offer.
 // On success defer [Scope.Close] and check [Scope.CallError] after invocation.
 func NewMeasureRequest(r compose.MeasureRequest, gap float32) (*Scope, starlark.Value, error) {
+	return Binding{Gap: gap}.MeasureRequest(r)
+}
+
+// MeasureRequest opens a fresh scope with this occurrence's request attributes.
+func (b Binding) MeasureRequest(r compose.MeasureRequest) (*Scope, starlark.Value, error) {
 	width, err := dimen.FromPixels(float64(r.Width))
 	if err != nil || r.Width < 0 {
 		return nil, nil, fmt.Errorf("invalid measurement width %g: %w", r.Width, compose.ErrInvalidRequest)
 	}
-	common, err := newRequest(r.Context, r.Items, r.Services, width, gap)
+	common, err := b.newRequest(r.Context, r.Items, r.Services, width)
 	if err != nil {
 		return nil, nil, err
 	}

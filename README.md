@@ -116,13 +116,75 @@ range. Equal bounds, including two zeros, are valid. The constructor checks
 ordering before rounding to layout precision. Attributes are read-only;
 equality compares the stored pair. Calculate with the lengths, not the pair.
 
+## Named block formatters
+
+The [executable example](example_blocks_test.go) uses one
+[stack script](testdata/entries.star) for two HTML sections. At a width
+of 240 px the first stack contains one 20 px line and the second contains
+two. Its small line fitter lets the example run without font files.
+
+```sh
+GOWORK=off go test -mod=readonly . -run '^ExampleModule_BlockFormatter$' -count=1 -v
+```
+
+Set a positive `Config.MaxSteps` before evaluating the module. Call
+[`Module.BlockFormatter()`](blocks.go) on the result and supply the
+returned `extensions.FormatterFactory` as `extensions.Definition.Formatter`.
+The method rejects a module evaluated with the unlimited default.
+
+Export `intrinsic(r)`, `compose_box(r)` and a nonempty tuple such as
+`inputs = (blocks.one("body"), blocks.optional("note"))`. The
+[extension service](../tyse-api/extensions/README.md) binds the roles
+in order for each occurrence. Both callbacks see the same handles through
+`r.items` and the read-only `r.args`. Here `r.args.body == r.items[0]`.
+
+| Declaration | Value of the named argument |
+| --- | --- |
+| `blocks.one("body")` | One handle |
+| `blocks.optional("note")` | One handle if present, otherwise `None` |
+| `blocks.one_or_more("entries")` | A nonempty tuple, even for one entry |
+| `blocks.zero_or_more("entries")` | A tuple, possibly empty |
+
+Only the last role may be optional or repeated. Use unique names matching
+`[a-z][a-z0-9_]*` and avoid Starlark keywords. An empty paragraph still
+has a handle and needs a layout. The [callback contract](#callback-contract)
+applies to both entry points. Named formatters choose their own spacing.
+
+### From styled HTML to a page
+
+The [test application](authored_test.go) selects the factory for each
+`section` and passes it to `Observations.Declare`. It prepares the document
+once with `calls.Prefixes()`, calls `calls.Bind`, then gives the paginator
+`bindings.Interiors` and `bindings.Containers()`. It can try several frames
+before closing the bindings and then the preparation session.
+
+| Script | What to look for |
+| --- | --- |
+| [Glossary](testdata/glossary.star) | A styled term and its definition share a row with a 3 mm gutter at 360 px and stack at 160 px. The [native comparison](glossary_test.go) checks the selected glyphs after cleanup. |
+| [Entries](testdata/entries.star) | One or three ordered blocks. A Go producer adds a heading inside one entry. The heading takes no extra slot. |
+| [Optional note](testdata/note.star) | A suppressed paragraph leaves the note absent. An empty paragraph still participates in layout. |
+
+Use `bindings.TrialError(err)` to locate a failing formatter by its
+source occurrence. The [failure cases](authored_test.go) check a later
+section at declaration, extraction and composition. The last case retries
+the same bindings successfully with a wider frame.
+
+Run the page tests with the [Gentium Plus fixtures](#reproduce-the-typography-checks).
+
+```sh
+GOWORK=off go test -mod=readonly . -run '^TestAuthored' -count=1 -v
+```
+
 ## Two-block formatters
 
-Call `Module.TwoBlockFormatter` once after evaluating a trusted module. The
-factory has type `func(gap float32) compose.ContainerFormatter`. Reuse it for
+For compatibility with scripts that take exactly two ordered items and
+a host-supplied gap, call `Module.TwoBlockFormatter` after evaluation.
+This entry point needs no `inputs` declaration and keeps the runtime's
+default step policy. The factory has type
+`func(gap float32) compose.ContainerFormatter`. Reuse it for
 multiple occurrences, each with its own gap in CSS pixels. Each callback also
-implements `compose.IntrinsicFormatter`. This is a Go binding, not a CLI
-script loader.
+implements `compose.IntrinsicFormatter`. Both entry points take scripts
+supplied by the Go application.
 
 ```go
 factory, err := mod.TwoBlockFormatter()
@@ -138,7 +200,7 @@ and need no fonts. For standalone prepared text, register its layout service
 as well. For an authored interior, bind the exact ordered children of the
 host with `pair.BindInterior(host)`; the document fitter lends the services.
 
-### Callback contract
+## Callback contract
 
 Export `intrinsic(r)` returning `compose.widths(...)` and `compose_box(r)`
 returning a finished `Box`. The engine may call either first, repeat trials
@@ -148,8 +210,9 @@ from each fresh request, not from a previous trial.
 | Expression | Meaning |
 | --- | --- |
 | `r.width` | Containing width for measurement (zero allowed), resolved content width for composition (positive). Both are `Length` values. |
-| `r.items` | Two opaque `Content` handles in source order. Slots remain distinct even for the same input. |
-| `r.params.gap` | Read-only `Length` for this occurrence. |
+| `r.items` | Tuple of opaque `Content` handles in source order. Slots remain distinct even for the same input. |
+| `r.args` | Named roles for `BlockFormatter` only. The view and its handles expire on return. |
+| `r.params.gap` | Read-only `Length` for this occurrence, available only with `TwoBlockFormatter`. |
 | `r.intrinsic(item)` | Measure a supplied input at `r.width` without consuming it. Available in both callbacks. |
 | `r.layout_at(item, width)` | Composition only. Request a complete native layout at a positive `Length` and return a `Box`. |
 
@@ -274,8 +337,8 @@ They do not require application integration, pagination or PDF output.
 Use Go 1.27.4 or newer. The local replacements in [go.mod](go.mod) expect
 sibling checkouts of `tyse-api`, `arithm`, `cords`, `css-box-layout`, `khipu`,
 `opentype`, `pagelayout`, `schuko`, `tree`, `typography`, `uax` and `w3c-dom`.
-Typography and some integrity tests use the optional fonts. No test needs
-page templates or the TySE executable.
+Typography, authored page and some integrity tests use the optional fonts.
+Page tests supply their own templates. No test needs the TySE executable.
 
 From the module root:
 

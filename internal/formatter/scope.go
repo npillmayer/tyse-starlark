@@ -1,10 +1,10 @@
 // Package formatter binds borrowed inputs to a single Starlark invocation.
 //
-// For each trial, open a fresh [Scope] with [NewMeasureRequest] or
-// [NewComposeRequest] and defer [Scope.Close]. Pass the request to the script
+// For each trial, open a fresh [Scope] with [Binding.MeasureRequest] or
+// [Binding.ComposeRequest] and defer [Scope.Close]. Pass the request to the script
 // and check [Scope.CallError] before accepting its result.
-// Closing the scope invalidates requests and saved methods, not the caller's
-// native inputs or the immutable width pairs returned by [WrapWidths].
+// Closing the scope invalidates requests, named arguments and saved methods.
+// Native inputs and the immutable width pairs returned by [WrapWidths] survive.
 //
 // Each Starlark Content value identifies one slot in one invocation. It holds
 // no native content or reference back to the scope. Freezing or retaining a

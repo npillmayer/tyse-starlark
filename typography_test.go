@@ -97,7 +97,7 @@ func probeWidths(t *testing.T, service *compose.LayoutService, pair compose.Cont
 	if err != nil {
 		t.Fatal(err)
 	}
-	callback := twoBlockFormatter{module: mod, gap: 12}
+	callback := mod.twoBlocks(12)
 	exec, err := compose.NewExecution(compose.ExecutionConfig{
 		Services:   []*compose.LayoutService{service},
 		Formatters: []compose.FormatterBinding{{Container: pair, Callback: callback}},

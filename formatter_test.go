@@ -51,7 +51,7 @@ func bindFormatter(t *testing.T, mod *Module, cfg compose.ExecutionConfig, items
 	if err != nil {
 		t.Fatal(err)
 	}
-	callback := twoBlockFormatter{module: mod, gap: 12}
+	callback := mod.twoBlocks(12)
 	cfg.Formatters = []compose.FormatterBinding{{Container: container, Callback: callback}}
 	return testExecution(t, cfg), container
 }
@@ -128,7 +128,7 @@ func TestMeasurementWorkLimit(t *testing.T) {
 }
 
 func TestMeasurementRequestValidation(t *testing.T) {
-	var f twoBlockFormatter
+	var f blockFormatter
 	if _, err := f.Intrinsic(compose.MeasureRequest{}); !errors.Is(err, compose.ErrInvalidContent) {
 		t.Errorf("missing items: %v", err)
 	}
@@ -186,7 +186,7 @@ func TestCompositionWorkLimit(t *testing.T) {
 }
 
 func TestCompositionRequestValidation(t *testing.T) {
-	var f twoBlockFormatter
+	var f blockFormatter
 	if _, err := f.Compose(compose.ComposeRequest{}); !errors.Is(err, compose.ErrInvalidContent) {
 		t.Errorf("missing items: %v", err)
 	}

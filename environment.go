@@ -20,6 +20,7 @@ func predeclared() starlark.StringDict {
 		members[name] = fn
 	}
 	env["compose"] = &starlarkstruct.Module{Name: "compose", Members: members}
+	env["blocks"] = &starlarkstruct.Module{Name: "blocks", Members: formatter.BlockBuiltins()}
 	return env
 }
 

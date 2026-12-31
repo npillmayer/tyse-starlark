@@ -1,0 +1,158 @@
+package formatter
+
+import (
+	"fmt"
+	"slices"
+
+	"github.com/npillmayer/tyse-api/compose"
+	"github.com/npillmayer/tyse-api/signature"
+	"go.starlark.net/starlark"
+	"go.starlark.net/syntax"
+)
+
+// BlockBuiltins supplies the immutable role declarations for the blocks namespace.
+func BlockBuiltins() starlark.StringDict {
+	return starlark.StringDict{
+		"one":          constructor("one", signature.One, false),
+		"optional":     constructor("optional", signature.Optional, false),
+		"one_or_more":  constructor("one_or_more", signature.OneOrMore, true),
+		"zero_or_more": constructor("zero_or_more", signature.ZeroOrMore, true),
+	}
+}
+
+// A range of one item alone cannot distinguish a tuple from a single handle.
+type blockRole struct {
+	name     string
+	rule     signature.Role
+	repeated bool
+}
+
+func constructor(name string, rule func(string) signature.Role, repeated bool) *starlark.Builtin {
+	return starlark.NewBuiltin("blocks."+name, func(_ *starlark.Thread, fn *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+		var role string
+		if err := starlark.UnpackArgs(fn.Name(), args, kwargs, "name", &role); err != nil {
+			return nil, err
+		}
+		return blockRole{role, rule(role), repeated}, nil
+	})
+}
+
+func (blockRole) Type() string          { return "BlockRole" }
+func (r blockRole) String() string      { return fmt.Sprintf("<BlockRole %q>", r.name) }
+func (blockRole) Freeze()               {}
+func (blockRole) Truth() starlark.Bool  { return starlark.True }
+func (blockRole) Hash() (uint32, error) { return 0, fmt.Errorf("unhashable: BlockRole") }
+
+// Inputs keeps the shared signature and its Starlark representation in order.
+type Inputs struct {
+	Spec  signature.Spec
+	roles []blockRole
+}
+
+// ParseInputs checks the frozen inputs export once, before binding any hosts.
+func ParseInputs(value starlark.Value) (Inputs, error) {
+	tuple, ok := value.(starlark.Tuple)
+	if !ok {
+		return Inputs{}, fmt.Errorf("inputs must be a tuple of block declarations, got %s", value.Type())
+	}
+	roles := make([]blockRole, len(tuple))
+	rules := make([]signature.Role, len(tuple))
+	for i, v := range tuple {
+		role, ok := v.(blockRole)
+		if !ok {
+			return Inputs{}, fmt.Errorf("inputs[%d]: expected a blocks declaration, got %s", i, v.Type())
+		}
+		roles[i], rules[i] = role, role.rule
+	}
+	spec, err := signature.New(rules...)
+	if err != nil {
+		return Inputs{}, fmt.Errorf("inputs: %w", err)
+	}
+	for _, role := range roles {
+		// The shared grammar has already checked the spelling. Let the
+		// interpreter decide which words are reserved in attribute position.
+		if _, err := (&syntax.FileOptions{}).ParseExpr("inputs", "args."+role.name, 0); err != nil {
+			return Inputs{}, fmt.Errorf("inputs: role %q is a Starlark keyword", role.name)
+		}
+	}
+	return Inputs{spec, roles}, nil
+}
+
+// Binding describes one occurrence. Two-block scripts supply a gap instead
+// of named inputs. Neither form holds any borrowed handles or services.
+type Binding struct {
+	Gap   float32
+	roles []blockRole
+	slots signature.Slots
+}
+
+// WithSlots uses the mapping already checked by the extension service.
+func (in Inputs) WithSlots(slots signature.Slots) Binding {
+	return Binding{roles: in.roles, slots: slots}
+}
+
+// CheckCount checks the callback against the bound occurrence.
+func (b Binding) CheckCount(export string, count int) error {
+	if b.roles == nil {
+		if count != 2 {
+			return fmt.Errorf("%s requires two items, got %d: %w", export, count, compose.ErrInvalidContent)
+		}
+	} else if count != b.slots.Count() {
+		return fmt.Errorf("%s requires %d items, got %d: %w", export, b.slots.Count(), count, compose.ErrInvalidContent)
+	}
+	return nil
+}
+
+// arguments borrows the same handles as request.items for just this callback.
+type arguments struct {
+	scope  *Scope
+	names  []string
+	values starlark.StringDict
+}
+
+func (b Binding) arguments(scope *Scope) (*arguments, error) {
+	args := &arguments{
+		scope:  scope,
+		names:  make([]string, len(b.roles)),
+		values: make(starlark.StringDict, len(b.roles)),
+	}
+	for i, role := range b.roles {
+		start, end, ok := b.slots.Range(role.name)
+		// A direct Go caller can mistakenly supply slots from a different spec.
+		if !ok || start != i || end > len(scope.handles) ||
+			(i == len(b.roles)-1 && end != len(scope.handles)) ||
+			(!role.repeated && end-start > 1) {
+			return nil, fmt.Errorf("invalid slots for role %q: %w", role.name, compose.ErrInvalidContent)
+		}
+		args.names[i] = role.name
+		switch {
+		case role.repeated:
+			args.values[role.name] = slices.Clone(scope.handles[start:end])
+		case start == end:
+			args.values[role.name] = starlark.None
+		default:
+			args.values[role.name] = scope.handles[start]
+		}
+	}
+	return args, nil
+}
+
+func (*arguments) Type() string          { return "BlockArguments" }
+func (*arguments) String() string        { return "<BlockArguments>" }
+func (*arguments) Freeze()               {}
+func (*arguments) Truth() starlark.Bool  { return starlark.True }
+func (*arguments) Hash() (uint32, error) { return 0, fmt.Errorf("unhashable: BlockArguments") }
+
+func (a *arguments) AttrNames() []string {
+	if a.scope.owner == nil {
+		return nil
+	}
+	return slices.Clone(a.names)
+}
+
+func (a *arguments) Attr(name string) (starlark.Value, error) {
+	if a.scope.owner == nil {
+		return nil, ErrClosed
+	}
+	return a.values[name], nil
+}
