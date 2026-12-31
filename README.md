@@ -149,6 +149,9 @@ Only the last role may be optional or repeated. Use unique names matching
 `[a-z][a-z0-9_]*` and avoid Starlark keywords. An empty paragraph still
 has a handle and needs a layout. The [callback contract](#callback-contract)
 applies to both entry points. Named formatters choose their own spacing.
+If calling `NewFormatter` directly, pass slots bound to the same ordered
+names and cardinalities as the factory's signature. Both callbacks reject
+incompatible slots with `compose.ErrInvalidContent` before running the script.
 
 ### From styled HTML to a page
 
@@ -164,15 +167,19 @@ before closing the bindings and then the preparation session.
 | [Entries](testdata/entries.star) | One or three ordered blocks. A Go producer adds a heading inside one entry. The heading takes no extra slot. |
 | [Optional note](testdata/note.star) | A suppressed paragraph leaves the note absent. An empty paragraph still participates in layout. |
 
+The [mixed document](mixed_test.go) uses all three scripts alongside
+a Go formatter. Each section gets its own factory through the same resolver.
+
 Use `bindings.TrialError(err)` to locate a failing formatter by its
-source occurrence. The [failure cases](authored_test.go) check a later
-section at declaration, extraction and composition. The last case retries
-the same bindings successfully with a wider frame.
+source occurrence. The [failure cases](authored_test.go) also retry a
+failed second span at a wider offer. Pagination retains earlier selected
+spans for the caller. For whole-document output, wait for a successful
+`Paginate`, `result.Complete()` and successful cleanup before shipout.
 
 Run the page tests with the [Gentium Plus fixtures](#reproduce-the-typography-checks).
 
 ```sh
-GOWORK=off go test -mod=readonly . -run '^TestAuthored' -count=1 -v
+GOWORK=off go test -mod=readonly . -run '^Test(Authored|Glossary)' -count=1 -v
 ```
 
 ## Two-block formatters
@@ -286,10 +293,12 @@ go test . -run '^ExampleModule_TwoBlockFormatter_' -v -count=1
 
 Ordinary `Length` arithmetic uses float64. Layout uses float32 CSS pixels.
 For nonnegative lengths in layout range, `compose.extent(first, gap, second)`
-rounds the total outward; `compose.remaining(total, first, gap)` rounds the
-unused width inward and clamps it at zero. `hbox` rounds after each advance,
-so even equal tracks may not pack exactly. The examples use exactly packable
-offers. The adapter rejects a mismatched width instead of stretching it.
+rounds the total outward. `compose.remaining(total, first, gap)` rounds the
+unused width inward and clamps it at zero. `hbox` rounds after each advance.
+The [glossary](testdata/glossary.star) first computes the packed origin
+of the definition with `compose.extent(left, gutter, px(0))`. It uses
+that origin both for the remaining width and for intrinsic bounds.
+The adapter rejects a packed width that differs from the offer.
 
 The factory returns an error matching `tysestar.ErrLookup` for a missing or
 non-callable export. Argument mismatches surface only when invoked. A negative

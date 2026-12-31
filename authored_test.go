@@ -35,13 +35,29 @@ func requireSuccess(t *testing.T, err error) {
 	}
 }
 
+func sectionFactory(t *testing.T, filename, script string) extensions.FormatterFactory {
+	t.Helper()
+	m, err := NewRuntime(Config{MaxSteps: 100_000}).Eval(t.Context(), filename, []byte(script))
+	requireSuccess(t, err)
+	return checkedBlocks(t, m)
+}
+
 // The application supplies one script for all sections. An aside inside a
 // section is a Go producer, admitted only in a direct child position.
 func declareSections(t *testing.T, body, filename, script string, producer compose.ContentProducer) (*content.Document, extensions.Declarations, error) {
 	t.Helper()
-	m, err := NewRuntime(Config{MaxSteps: 100_000}).Eval(t.Context(), filename, []byte(script))
-	requireSuccess(t, err)
-	factory := checkedBlocks(t, m)
+	factory := sectionFactory(t, filename, script)
+	return declareHosts(t, body, func(src content.SourceInfo) (extensions.Definition, error) {
+		if src.Name == "aside" {
+			heading := content.TextRequest{Text: "Notice", Style: src.TextStyle, Origin: content.GeneratedOrigin{Name: "heading"}}
+			return extensions.Definition{Name: "notice", Prefix: &heading, Producer: producer}, nil
+		}
+		return extensions.Definition{Name: "section", Formatter: factory, DirectChild: "notice"}, nil
+	})
+}
+
+func declareHosts(t *testing.T, body string, resolve func(content.SourceInfo) (extensions.Definition, error)) (*content.Document, extensions.Declarations, error) {
+	t.Helper()
 	const style = `<style>body,section,aside,p {margin:0; font-size:20px; hyphens:none}
 	strong {font-weight:700; color:#903030}</style><body>`
 	var seen extensions.Observations
@@ -56,13 +72,7 @@ func declareSections(t *testing.T, body, filename, script string, producer compo
 	})
 	requireSuccess(t, err)
 	seen.Document = doc.SourceID()
-	calls, err := seen.Declare(t.Context(), doc, func(src content.SourceInfo) (extensions.Definition, error) {
-		if src.Name == "aside" {
-			heading := content.TextRequest{Text: "Notice", Style: src.TextStyle, Origin: content.GeneratedOrigin{Name: "heading"}}
-			return extensions.Definition{Name: "notice", Prefix: &heading, Producer: producer}, nil
-		}
-		return extensions.Definition{Name: "section", Formatter: factory, DirectChild: "notice"}, nil
-	})
+	calls, err := seen.Declare(t.Context(), doc, resolve)
 	return doc, calls, err
 }
 
@@ -74,6 +84,8 @@ const sectionFrames = `<style>
     <div class="frame" style="width:360px"></div></div></template>
 <template id="narrow" data-type="page"><div class="sheet">
     <div class="frame" style="width:160px"></div></div></template>
+<template id="compact" data-type="page"><div class="sheet">
+    <div class="frame" style="width:64px"></div></div></template>
 </body>`
 
 func prepareSections(t *testing.T, doc *content.Document, calls extensions.Declarations) pagelayout.PaginationConfig {
@@ -270,6 +282,27 @@ func checkSecondSection(t *testing.T, err error, op string, slot int) {
 	}
 }
 
+const trialScript = `
+inputs = (blocks.one_or_more("entries"),)
+def intrinsic(r):
+    return r.intrinsic(r.args.entries[0])
+def compose_box(r):
+    parts = []
+    for i, item in enumerate(r.args.entries):
+        width = px(0) if i == 1 and r.width == px(160) else r.width
+        parts.append(r.layout_at(item, width))
+    return compose.vbox(*parts)
+`
+
+func checkTrialFailure(t *testing.T, err error) {
+	t.Helper()
+	checkSecondSection(t, err, "compose", -1)
+	var eval *starlark.EvalError
+	if !errors.Is(err, compose.ErrInvalidRequest) || !errors.As(err, &eval) || !strings.Contains(eval.Backtrace(), "trial.star:") {
+		t.Fatalf("expected invalid width and script traceback, got %v", err)
+	}
+}
+
 func TestAuthoredLaterFailure(t *testing.T) {
 	const first = `<section><p>First</p><aside><p>Inside</p></aside></section>`
 	t.Run("declare", func(t *testing.T) {
@@ -299,28 +332,82 @@ func TestAuthoredLaterFailure(t *testing.T) {
 		requireSuccess(t, cfg.Session.Check(cfg.Prepared))
 	})
 	t.Run("compose", func(t *testing.T) {
-		const script = `
-inputs = (blocks.one_or_more("entries"),)
-def intrinsic(r):
-    return r.intrinsic(r.args.entries[0])
-def compose_box(r):
-    parts = []
-    for i, item in enumerate(r.args.entries):
-        width = px(0) if i == 1 and r.width == px(160) else r.width
-        parts.append(r.layout_at(item, width))
-    return compose.vbox(*parts)
-`
 		const html = `<section><p>First</p></section><section><p>Two</p><p>Three</p></section>`
-		doc, calls, err := declareSections(t, html, "trial.star", script, nil)
+		doc, calls, err := declareSections(t, html, "trial.star", trialScript, nil)
 		requireSuccess(t, err)
 		s := bindSections(t, doc, calls)
 		result, err := s.run.PageAttempt(t.Context(), s.run.InitialState(), "narrow")
-		err = s.bindings.TrialError(err)
-		checkSecondSection(t, err, "compose", -1)
-		var eval *starlark.EvalError
-		if result.Candidate() != nil || !errors.Is(err, compose.ErrInvalidRequest) || !errors.As(err, &eval) || !strings.Contains(eval.Backtrace(), "trial.star:") {
-			t.Fatalf("expected no candidate, invalid width and script traceback, got %v", err)
+		checkTrialFailure(t, s.bindings.TrialError(err))
+		if result.Candidate() != nil {
+			t.Fatal("failed attempt returned a candidate")
 		}
 		selectedSections(t, s.page(t, "wide"), 2)
 	})
+}
+
+func TestAuthoredLaterSpanFailure(t *testing.T) {
+	const html = `<section><p>First</p></section>
+	<section style="break-before:page"><p>Two</p><p>Three</p></section>`
+	doc, calls, err := declareSections(t, html, "trial.star", trialScript, nil)
+	requireSuccess(t, err)
+	s := bindSections(t, doc, calls)
+
+	// Each search uses a single template. The application holds all spans
+	// until the entire document succeeds and its live resources close.
+	var delivered []*pagelayout.Page
+	paginate := func(frame string) (*pagelayout.Pagination, pagelayout.DocumentResult, error) {
+		t.Helper()
+		cfg := s.cfg
+		cfg.Eligible = func(_ pagelayout.State, tmpl *template.Template) (bool, error) {
+			return tmpl.ID() == frame, nil
+		}
+		run, err := pagelayout.NewPagination(cfg)
+		requireSuccess(t, err)
+		result, err := run.Paginate(t.Context(), run.InitialState())
+		if err != nil || !result.Complete() {
+			return run, result, s.bindings.TrialError(err)
+		}
+		requireSuccess(t, s.bindings.Close())
+		requireSuccess(t, cfg.Session.Close())
+		for _, span := range result.Spans() {
+			_, err := span.Selected().Shipout(t.Context(), func(page *pagelayout.Page) error {
+				delivered = append(delivered, page)
+				return nil
+			})
+			requireSuccess(t, err)
+		}
+		return run, result, nil
+	}
+
+	run, failed, err := paginate("narrow")
+	checkTrialFailure(t, err)
+	state := failed.State().Info()
+	if failed.Complete() || len(delivered) != 0 || state.Span != 2 || state.NextPage != 2 ||
+		failed.LastSearch().Selected() != nil || failed.LastSearch().Outcome() != pagelayout.SearchFailed {
+		t.Fatalf("failed document: complete=%t delivered=%d state=%+v outcome=%v", failed.Complete(), len(delivered), state, failed.LastSearch().Outcome())
+	}
+	spans := failed.Spans()
+	if len(spans) != 1 || spans[0].Selected() == nil || len(spans[0].Selected().Pages()) != 1 {
+		t.Fatal("expected exactly one retained selection for the first span")
+	}
+	first := spans[0].Selected().Pages()[0].Page()
+	if text, _ := selectedText(t, first); first.Number() != 1 || !slices.Equal(text, []string{"First"}) {
+		t.Fatalf("retained page %d: %q", first.Number(), text)
+	}
+
+	// An explicit attempt can use the retry state with another template.
+	retry, err := run.PageAttempt(t.Context(), failed.State(), "wide")
+	requireSuccess(t, s.bindings.TrialError(err))
+	if c := retry.Candidate(); c == nil || !c.Successor().DocumentComplete() || c.Page().Number() != 2 {
+		t.Fatal("wide retry did not complete the second page")
+	}
+	if text, _ := selectedText(t, retry.Candidate().Page()); !slices.Equal(text, []string{"Two", "Three"}) {
+		t.Fatalf("retried second page: %q", text)
+	}
+
+	_, complete, err := paginate("wide")
+	requireSuccess(t, err)
+	if !complete.Complete() || len(delivered) != 2 || delivered[0].Number() != 1 || delivered[1].Number() != 2 {
+		t.Fatalf("expected two pages in order after the successful run, delivered %d", len(delivered))
+	}
 }

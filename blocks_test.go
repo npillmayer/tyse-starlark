@@ -200,20 +200,44 @@ func TestBlockFormatterRestrictions(t *testing.T) {
 }
 
 func TestBlockFormatterForeignMapping(t *testing.T) {
-	factory := checkedBlocks(t, formatterModule(t, "inputs = (blocks.one('body'),)\n"+blockExports))
-	other, err := signature.New(signature.One("title"))
-	if err != nil {
-		t.Fatal(err)
+	bind := func(n int, roles ...signature.Role) signature.Slots {
+		t.Helper()
+		spec, err := signature.New(roles...)
+		requireSuccess(t, err)
+		slots, err := spec.Bind(n)
+		requireSuccess(t, err)
+		return slots
 	}
-	slots, err := other.Bind(1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var services struct{ compose.LayoutServices }
-	_, err = factory.NewFormatter(slots).Compose(compose.ComposeRequest{
-		Context: t.Context(), Services: services, Items: fixedItems(t)[:1], ContentWidth: 100,
-	})
-	if !errors.Is(err, compose.ErrInvalidContent) {
-		t.Fatalf("expected incompatible slots to fail before calling the script, got %v", err)
+	body, tail := signature.One("body"), signature.One("tail")
+	for _, tc := range []struct {
+		name, required string
+		slots          signature.Slots
+	}{
+		{"unbound", "one", signature.Slots{}},
+		{"renamed", "one", bind(2, body, signature.One("title"))},
+		{"reversed", "one", bind(2, tail, body)},
+		{"missing required block", "one", bind(1, body, signature.Optional("tail"))},
+		{"empty required sequence", "one_or_more", bind(1, body, signature.ZeroOrMore("tail"))},
+		{"same ranges different roles", "one", bind(2, body, signature.OneOrMore("tail"))},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			script := fmt.Sprintf("inputs = (blocks.one('body'), blocks.%s('tail'))\n", tc.required) + blockExports
+			factory := checkedBlocks(t, formatterModule(t, script))
+			f := factory.NewFormatter(tc.slots)
+			items := fixedItems(t)[:tc.slots.Count()]
+			var services struct{ compose.LayoutServices }
+			w, err := f.(compose.IntrinsicFormatter).Intrinsic(compose.MeasureRequest{
+				Context: t.Context(), Services: services, Items: items, Width: 240,
+			})
+			if w != (layout.IntrinsicWidths{}) || !errors.Is(err, compose.ErrInvalidContent) {
+				t.Errorf("expected incompatible slots before intrinsic, got %+v, %v", w, err)
+			}
+			box, err := f.Compose(compose.ComposeRequest{
+				Context: t.Context(), Services: services, Items: items, ContentWidth: 240,
+			})
+			if box.Valid() || !errors.Is(err, compose.ErrInvalidContent) {
+				t.Errorf("expected incompatible slots before compose_box, got %v, %v", box, err)
+			}
+		})
 	}
 }

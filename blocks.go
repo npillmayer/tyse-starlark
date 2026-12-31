@@ -16,6 +16,8 @@ import (
 // Supply the returned factory to [extensions.Definition]. The service binds
 // its signature for each occurrence. Both callbacks see the same inputs by
 // name (r.args) and in source order (r.items), with fresh handles each time.
+// If called directly with slots from a different signature, both callbacks
+// return [compose.ErrInvalidContent] before invoking the script.
 func (m *Module) BlockFormatter() (extensions.FormatterFactory, error) {
 	if m.config.MaxSteps == 0 {
 		return nil, fmt.Errorf("BlockFormatter requires a positive MaxSteps before module evaluation")

@@ -81,14 +81,16 @@ func ParseInputs(value starlark.Value) (Inputs, error) {
 // Binding describes one occurrence. Two-block scripts supply a gap instead
 // of named inputs. Neither form holds any borrowed handles or services.
 type Binding struct {
-	Gap   float32
-	roles []blockRole
-	slots signature.Slots
+	Gap          float32
+	roles        []blockRole
+	slots        signature.Slots
+	invalidSlots bool
 }
 
-// WithSlots uses the mapping already checked by the extension service.
+// WithSlots also handles direct callers of NewFormatter. Check the declaration
+// once here, since identical ranges can represent different cardinalities.
 func (in Inputs) WithSlots(slots signature.Slots) Binding {
-	return Binding{roles: in.roles, slots: slots}
+	return Binding{roles: in.roles, slots: slots, invalidSlots: !slots.Matches(in.Spec)}
 }
 
 // CheckCount checks the callback against the bound occurrence.
@@ -97,6 +99,8 @@ func (b Binding) CheckCount(export string, count int) error {
 		if count != 2 {
 			return fmt.Errorf("%s requires two items, got %d: %w", export, count, compose.ErrInvalidContent)
 		}
+	} else if b.invalidSlots {
+		return fmt.Errorf("%s: slots do not match inputs: %w", export, compose.ErrInvalidContent)
 	} else if count != b.slots.Count() {
 		return fmt.Errorf("%s requires %d items, got %d: %w", export, b.slots.Count(), count, compose.ErrInvalidContent)
 	}
@@ -118,10 +122,7 @@ func (b Binding) arguments(scope *Scope) (*arguments, error) {
 	}
 	for i, role := range b.roles {
 		start, end, ok := b.slots.Range(role.name)
-		// A direct Go caller can mistakenly supply slots from a different spec.
-		if !ok || start != i || end > len(scope.handles) ||
-			(i == len(b.roles)-1 && end != len(scope.handles)) ||
-			(!role.repeated && end-start > 1) {
+		if !ok || end > len(scope.handles) {
 			return nil, fmt.Errorf("invalid slots for role %q: %w", role.name, compose.ErrInvalidContent)
 		}
 		args.names[i] = role.name

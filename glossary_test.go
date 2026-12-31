@@ -16,9 +16,87 @@ import (
 	"github.com/npillmayer/tyse-api/compose"
 )
 
+type glossaryTrial struct {
+	frame string
+	width float32
+	row   bool
+}
+
 func TestAuthoredGlossary(t *testing.T) {
 	const html = `<section><p><strong>Leading</strong></p>
 	<p>The distance between successive <strong>baselines</strong>.</p></section>`
+	checkAuthoredGlossary(t, html, []glossaryTrial{
+		{"wide", 360, true}, {"narrow", 160, false}, {"wide", 360, true},
+	})
+}
+
+func TestGlossaryRoundedAdvance(t *testing.T) {
+	// Adding the 3 mm gutter to this term rounds the next origin up.
+	// Subtracting both unrounded advances would pack a 64.00001 px row.
+	const html = `<section><p style="color:#903030">on</p><p><strong>A</strong></p></section>`
+	checkAuthoredGlossary(t, html, []glossaryTrial{{"compact", 64, true}})
+}
+
+// Fixed blocks isolate each cutoff. The short definition fits even below
+// the one-third cutoff. The long one first fits well above that cutoff.
+func TestGlossaryBoundaries(t *testing.T) {
+	factory := checkedBlocks(t, formatterModule(t, glossarySource))
+	block := func(width float32) compose.Content {
+		t.Helper()
+		box, err := compose.EmptyBox(width, 10)
+		requireSuccess(t, err)
+		item, err := compose.NewBoxContent(box, compose.BlockOptions{})
+		requireSuccess(t, err)
+		return item
+	}
+	const term = 21
+	const gap float32 = 3 * 96 / 25.4
+	x := roundUp(term + float64(gap))
+	for _, tc := range []struct {
+		name               string
+		definition, cutoff float32
+	}{
+		{"one third", 10, 3 * term},
+		{"minimum", 50, x + 50}, // exactly representable
+	} {
+		exec, host := bindBlocks(t, factory, compose.ExecutionConfig{}, block(term), block(tc.definition))
+		for _, trial := range []struct {
+			name  string
+			width float32
+			row   bool
+		}{
+			{"below", math.Nextafter32(tc.cutoff, 0), false},
+			{"equal", tc.cutoff, true},
+			{"above", math.Nextafter32(tc.cutoff, math.MaxFloat32), true},
+		} {
+			t.Run(tc.name+"/"+trial.name, func(t *testing.T) {
+				req := layout.ContainerRequest{Width: trial.width}
+				box, err := exec.Compose(t.Context(), host, req)
+				requireSuccess(t, err)
+				w, err := exec.Intrinsic(t.Context(), host, req)
+				requireSuccess(t, err)
+				bound, count := max(term, tc.definition), 2
+				left, right := trial.width, trial.width
+				if trial.row {
+					bound, count = roundUp(float64(x)+float64(tc.definition)), 3
+					left, right = term, -roundUp(float64(x)-float64(trial.width))
+				}
+				parts := box.Children()
+				if w.MinContent != bound || w.MaxContent != bound || len(parts) != count {
+					t.Fatalf("offer %g: bounds %+v and %d parts, want %g and %d", trial.width, w, len(parts), bound, count)
+				}
+				a, _ := parts[0].Box.Info()
+				b, _ := parts[count-1].Box.Info()
+				if a.Width != left || b.Width != right {
+					t.Fatalf("offer %g: tracks %g and %g, want %g and %g", trial.width, a.Width, b.Width, left, right)
+				}
+			})
+		}
+	}
+}
+
+func checkAuthoredGlossary(t *testing.T, html string, trials []glossaryTrial) {
+	t.Helper()
 	doc, calls, err := declareSections(t, html, "glossary.star", glossarySource, nil)
 	requireSuccess(t, err)
 	s := bindSections(t, doc, calls)
@@ -38,11 +116,7 @@ func TestAuthoredGlossary(t *testing.T) {
 		row     bool
 	}
 	var saved []selection
-	for _, trial := range []struct {
-		frame string
-		width float32
-		row   bool
-	}{{"wide", 360, true}, {"narrow", 160, false}, {"wide", 360, true}} {
+	for _, trial := range trials {
 		// Start at the same cursor each time. Composition must work even
 		// before the application asks for intrinsic bounds.
 		page := s.page(t, trial.frame)
@@ -107,12 +181,11 @@ func nativeGlossary(t *testing.T, service *compose.LayoutService, items []compos
 	if row {
 		const gap float32 = 3 * 96 / 25.4
 		left = a.MaxContent
-		offset := float64(left) + float64(gap)
-		x = roundUp(offset)
-		// Round the remaining width down so the row fits.
-		right = -roundUp(offset - float64(offer))
-		w.MinContent = roundUp(offset + float64(b.MinContent))
-		w.MaxContent = roundUp(offset + float64(b.MaxContent))
+		x = roundUp(float64(left) + float64(gap))
+		// The definition starts at the actual representable origin.
+		right = -roundUp(float64(x) - float64(offer))
+		w.MinContent = roundUp(float64(x) + float64(b.MinContent))
+		w.MaxContent = roundUp(float64(x) + float64(b.MaxContent))
 	}
 	term, definition := place(items[0], left), place(items[1], right)
 	top, _ := term.Info()
