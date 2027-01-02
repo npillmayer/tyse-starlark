@@ -5,15 +5,19 @@ import (
 	"image/color"
 	"math"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/npillmayer/css-box-layout/layout"
 	"github.com/npillmayer/pagelayout"
+	"github.com/npillmayer/pagelayout/content"
 	paintty "github.com/npillmayer/pagelayout/paint/typography"
 	glyphot "github.com/npillmayer/typography/glyphing/adapter/opentype"
 	"github.com/npillmayer/typography/render"
 	renderot "github.com/npillmayer/typography/render/adapter/opentype"
 	"github.com/npillmayer/tyse-api/compose"
+	"github.com/npillmayer/tyse-api/extensions"
+	"github.com/npillmayer/tyse-api/length"
 )
 
 type glossaryTrial struct {
@@ -25,30 +29,58 @@ type glossaryTrial struct {
 func TestAuthoredGlossary(t *testing.T) {
 	const html = `<section><p><strong>Leading</strong></p>
 	<p>The distance between successive <strong>baselines</strong>.</p></section>`
-	checkAuthoredGlossary(t, html, []glossaryTrial{
+	checkAuthoredGlossary(t, sectionFactory(t, "glossary.star", glossarySource), html, []glossaryTrial{
 		{"wide", 360, true}, {"narrow", 160, false}, {"wide", 360, true},
 	})
+}
+
+// Change only the default of the named formatter. Its row should match
+// the original content-only glossary, down to the selected glyphs.
+func glossaryLengthPlan(t *testing.T) BlockFormatterPlan {
+	t.Helper()
+	src := strings.Replace(labelledLengthsSource, "default=px(12)", "default=mm(3)", 1)
+	return checkedPlan(t, formatterModule(t, src))
+}
+
+func gapArgument(t *testing.T, literal string) length.Argument {
+	t.Helper()
+	gap, err := length.Parse(literal)
+	requireSuccess(t, err)
+	return length.Argument{Name: "gap", Value: gap}
 }
 
 func TestGlossaryRoundedAdvance(t *testing.T) {
 	// Adding the 3 mm gutter to this term rounds the next origin up.
 	// Subtracting both unrounded advances would pack a 64.00001 px row.
 	const html = `<section><p style="color:#903030">on</p><p><strong>A</strong></p></section>`
-	checkAuthoredGlossary(t, html, []glossaryTrial{{"compact", 64, true}})
+	plan := glossaryLengthPlan(t)
+	for _, tc := range []struct {
+		name    string
+		factory extensions.FormatterFactory
+	}{
+		{"constant", sectionFactory(t, "glossary.star", glossarySource)},
+		{"default", lengthFactory(t, plan)},
+		{"override", lengthFactory(t, plan, gapArgument(t, "3mm"))},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			checkAuthoredGlossary(t, tc.factory, html, []glossaryTrial{{"compact", 64, true}})
+		})
+	}
+}
+
+func glossaryBlock(t *testing.T, width float32) compose.Content {
+	t.Helper()
+	box, err := compose.EmptyBox(width, 10)
+	requireSuccess(t, err)
+	item, err := compose.NewBoxContent(box, compose.BlockOptions{})
+	requireSuccess(t, err)
+	return item
 }
 
 // Fixed blocks isolate each cutoff. The short definition fits even below
 // the one-third cutoff. The long one first fits well above that cutoff.
 func TestGlossaryBoundaries(t *testing.T) {
 	factory := checkedBlocks(t, formatterModule(t, glossarySource))
-	block := func(width float32) compose.Content {
-		t.Helper()
-		box, err := compose.EmptyBox(width, 10)
-		requireSuccess(t, err)
-		item, err := compose.NewBoxContent(box, compose.BlockOptions{})
-		requireSuccess(t, err)
-		return item
-	}
 	const term = 21
 	const gap float32 = 3 * 96 / 25.4
 	x := roundUp(term + float64(gap))
@@ -59,7 +91,7 @@ func TestGlossaryBoundaries(t *testing.T) {
 		{"one third", 10, 3 * term},
 		{"minimum", 50, x + 50}, // exactly representable
 	} {
-		exec, host := bindBlocks(t, factory, compose.ExecutionConfig{}, block(term), block(tc.definition))
+		exec, host := bindBlocks(t, factory, compose.ExecutionConfig{}, glossaryBlock(t, term), glossaryBlock(t, tc.definition))
 		for _, trial := range []struct {
 			name  string
 			width float32
@@ -95,9 +127,76 @@ func TestGlossaryBoundaries(t *testing.T) {
 	}
 }
 
-func checkAuthoredGlossary(t *testing.T, html string, trials []glossaryTrial) {
+func TestGlossaryLengthBoundaries(t *testing.T) {
+	// With the definition one step above 31 px, the unrounded sum fits
+	// exactly one step below the first offer that can hold the packed row.
+	const term = 21
+	const gap float32 = 3 * 96 / 25.4
+	definition := math.Nextafter32(31, math.MaxFloat32)
+	advance := roundUp(term + float64(gap))
+	cutoff := roundUp(float64(advance) + float64(definition))
+	below := math.Nextafter32(cutoff, 0)
+	if float64(below) != term+float64(gap)+float64(definition) {
+		t.Fatal("fixture no longer distinguishes the rounded origin")
+	}
+	trials := []struct {
+		name  string
+		width float32
+	}{
+		{"below", below},
+		{"equal", cutoff},
+		{"above", math.Nextafter32(cutoff, math.MaxFloat32)},
+	}
+	plan := glossaryLengthPlan(t)
+	items := []compose.Content{glossaryBlock(t, term), glossaryBlock(t, definition)}
+	for _, tc := range []struct {
+		name    string
+		factory extensions.FormatterFactory
+		gap     float32
+		rows    [3]bool
+	}{
+		{"default", lengthFactory(t, plan), gap, [3]bool{false, true, true}},
+		{"override", lengthFactory(t, plan, gapArgument(t, "3mm")), gap, [3]bool{false, true, true}},
+		{"zero", lengthFactory(t, plan, gapArgument(t, "0")), 0, [3]bool{true, true, true}},
+		{"wider", lengthFactory(t, plan, gapArgument(t, "80px")), 80, [3]bool{false, false, false}},
+	} {
+		exec, host := bindBlocks(t, tc.factory, compose.ExecutionConfig{}, items...)
+		for i, trial := range trials {
+			t.Run(tc.name+"/"+trial.name, func(t *testing.T) {
+				offer := trial.width
+				req := layout.ContainerRequest{Width: offer}
+				box, err := exec.Compose(t.Context(), host, req)
+				requireSuccess(t, err)
+				w, err := exec.Intrinsic(t.Context(), host, req)
+				requireSuccess(t, err)
+				c := labelledCase{offer: offer, gap: tc.gap, row: tc.rows[i], tracks: [2]float32{offer, offer}}
+				bound := definition
+				x, y := float32(0), roundUp(10+float64(tc.gap))
+				if c.row {
+					x, y = roundUp(term+float64(tc.gap)), 0
+					c.tracks = [2]float32{term, -roundUp(float64(x) - float64(offer))}
+					bound = roundUp(float64(x) + float64(definition))
+				}
+				if w != labelledWidths(bound, bound) {
+					t.Fatalf("offer %g: bounds %+v, want %g", offer, w, bound)
+				}
+				checkLabelledBox(t, box, c.referenceBox(t, items))
+				second := box.Children()[2]
+				info, _ := second.Box.Info()
+				if second.X != x || second.Y != y || info.Width != c.tracks[1] {
+					t.Fatalf("definition at (%g,%g), width %g, want (%g,%g), width %g", second.X, second.Y, info.Width, x, y, c.tracks[1])
+				}
+				t.Logf("offer %.12f: definition at (%.12f,%g), width %.12f", offer, second.X, second.Y, info.Width)
+			})
+		}
+	}
+}
+
+func checkAuthoredGlossary(t *testing.T, factory extensions.FormatterFactory, html string, trials []glossaryTrial) {
 	t.Helper()
-	doc, calls, err := declareSections(t, html, "glossary.star", glossarySource, nil)
+	doc, calls, err := declareHosts(t, html, func(content.SourceInfo) (extensions.Definition, error) {
+		return extensions.Definition{Name: "section", Formatter: factory}, nil
+	})
 	requireSuccess(t, err)
 	s := bindSections(t, doc, calls)
 

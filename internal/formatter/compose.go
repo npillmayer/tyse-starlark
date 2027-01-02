@@ -42,10 +42,7 @@ func (*composeRequest) Truth() starlark.Bool  { return starlark.True }
 func (*composeRequest) Hash() (uint32, error) { return 0, fmt.Errorf("unhashable: ComposeRequest") }
 
 func (r *composeRequest) AttrNames() []string {
-	if r.args != nil {
-		return []string{"args", "intrinsic", "items", "layout_at", "width"}
-	}
-	return []string{"intrinsic", "items", "layout_at", "params", "width"}
+	return r.attrNames(true)
 }
 
 func (r *composeRequest) Attr(name string) (starlark.Value, error) {

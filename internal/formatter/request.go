@@ -15,7 +15,7 @@ import (
 type request struct {
 	scope  *Scope
 	width  dimen.Length
-	params *starlarkstruct.Struct
+	params starlark.HasAttrs
 	args   *arguments
 }
 
@@ -41,15 +41,30 @@ func (b Binding) newRequest(ctx context.Context, items []compose.Content, servic
 			scope.Close()
 			return request{}, err
 		}
+		if len(b.params.names) > 0 {
+			r.params = &arguments{kind: "LengthParameters", scope: scope, names: b.params.names, values: b.params.values}
+		}
 	}
 	return r, nil
 }
 
 func (r *request) AttrNames() []string {
+	return r.attrNames(false)
+}
+
+func (r *request) attrNames(layout bool) []string {
+	names := make([]string, 0, 6)
 	if r.args != nil {
-		return []string{"args", "intrinsic", "items", "width"}
+		names = append(names, "args")
 	}
-	return []string{"intrinsic", "items", "params", "width"}
+	names = append(names, "intrinsic", "items")
+	if layout {
+		names = append(names, "layout_at")
+	}
+	if r.params != nil {
+		names = append(names, "params")
+	}
+	return append(names, "width")
 }
 
 func (r *request) attr(kind, name string) (starlark.Value, error) {

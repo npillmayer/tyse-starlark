@@ -1,19 +1,51 @@
 # tyse-starlark
 
-`tysestar` embeds Starlark for TySE extensions. The host supplies source
-bytes and a diagnostic filename. `load()` is disabled. See the
-[executable greeting example](runtime_test.go).
+Import `github.com/npillmayer/tyse-starlark` as `tysestar` to run trusted
+scripts in Go. The host supplies the source bytes and a diagnostic filename.
+`load()` is disabled.
+
+| Task | Entry point |
+| --- | --- |
+| Evaluate a module and call a function | [`Runtime.Eval` and `Module.Call`](#call-a-script-from-go) |
+| Recover a finished layout box | [`AsBox`](#finished-boxes-and-spacers) |
+| Bind named roles to authored content | [`Module.BlockFormatter`](#named-block-formatters) |
+| Bind lengths for each occurrence | [`Module.BlockFormatterPlan`](#named-length-parameters) |
+| Lay out a pair with a host-supplied gap | [`Module.TwoBlockFormatter`](#two-block-formatters) |
+
+## Call a script from Go
+
+With the [sibling modules](#development) in place, run the
+[greeting example](runtime_test.go) from the module root with
+`go test . -run '^ExampleModule_Call$' -count=1 -v`. To try the shorter
+example below, save it in a new `example/greeting_test.go` under the
+module root and run `go test ./example -v`.
 
 ```go
-rt := tysestar.NewRuntime(tysestar.Config{
-    MaxSteps: 100_000,
-    Print:    func(msg string) { log.Print(msg) },
-})
-mod, err := rt.Eval(ctx, "greeting.star", src)
-if err != nil {
-    return err
+package example
+
+import (
+    "context"
+    "fmt"
+
+    "github.com/npillmayer/tyse-starlark"
+    "go.starlark.net/starlark"
+)
+
+func Example() {
+    ctx := context.Background()
+    rt := tysestar.NewRuntime(tysestar.Config{MaxSteps: 100_000})
+    src := []byte(`def greet(name): return "Hello, " + name`)
+    mod, err := rt.Eval(ctx, "greeting.star", src)
+    if err != nil {
+        panic(err)
+    }
+    result, err := mod.Call(ctx, "greet", starlark.String("World"))
+    if err != nil {
+        panic(err)
+    }
+    fmt.Println(result)
+    // Output: "Hello, World"
 }
-result, err := mod.Call(ctx, "greet", starlark.String("World"))
 ```
 
 Each evaluation creates an isolated module with frozen globals. Every `Eval`
@@ -26,8 +58,8 @@ Use `errors.Is` to detect `context.Canceled`, `context.DeadlineExceeded`,
 Execution errors include the script traceback. Use `errors.As` to recover the
 underlying `*starlark.EvalError`.
 
-Use trusted scripts: interpreter steps do not limit memory or compilation time,
-and cancellation cannot interrupt a synchronous Go function.
+The step budget does not limit memory or compilation time, and cancellation
+cannot interrupt a synchronous Go function.
 
 ## Absolute lengths
 
@@ -135,8 +167,9 @@ The method rejects a module evaluated with the unlimited default.
 Export `intrinsic(r)`, `compose_box(r)` and a nonempty tuple such as
 `inputs = (blocks.one("body"), blocks.optional("note"))`. The
 [extension service](../tyse-api/extensions/README.md) binds the roles
-in order for each occurrence. Both callbacks see the same handles through
-`r.items` and the read-only `r.args`. Here `r.args.body == r.items[0]`.
+in order for each occurrence. Each callback receives fresh handles. Within
+that callback, `r.items` and the read-only `r.args` refer to the same
+handles. Here `r.args.body == r.items[0]`.
 
 | Declaration | Value of the named argument |
 | --- | --- |
@@ -148,10 +181,66 @@ in order for each occurrence. Both callbacks see the same handles through
 Only the last role may be optional or repeated. Use unique names matching
 `[a-z][a-z0-9_]*` and avoid Starlark keywords. An empty paragraph still
 has a handle and needs a layout. The [callback contract](#callback-contract)
-applies to both entry points. Named formatters choose their own spacing.
+applies to all formatter entry points.
 If calling `NewFormatter` directly, pass slots bound to the same ordered
 names and cardinalities as the factory's signature. Both callbacks reject
 incompatible slots with `compose.ErrInvalidContent` before running the script.
+
+### Named length parameters
+
+Alongside `inputs`, a script can export a tuple of length declarations.
+Here each occurrence requires an indent and defaults to a 12 px gap.
+
+```python
+length_params = (params.length("indent"), params.length("gap", default=px(12)))
+```
+
+Call `mod.BlockFormatterPlan()` once after evaluating with a positive
+`Config.MaxSteps`. The plan checks both tuples and the callback exports.
+Its `Signature()` describes the content roles and `Lengths()` describes
+the parameters. Length names follow the role spelling rules and must be
+unique within `length_params`. A role and a length may share a name.
+
+Use [`tyse-api/length`](../tyse-api/length) to supply values by name.
+Given a checked `plan`, bind one occurrence and pass the resulting
+factory to `extensions.Definition.Formatter`.
+
+```go
+indent, err := length.Parse("4mm")
+if err != nil {
+    return err
+}
+factory, err := plan.BindLengths(length.Argument{Name: "indent", Value: indent})
+if err != nil {
+    return err
+}
+```
+
+Both callbacks see `r.params.indent == mm(4)` and `r.params.gap == px(12)`.
+Supplying `length.Argument{Name: "gap"}` explicitly sets the gap to zero.
+An empty `BindLengths()` requests all defaults and fails for any missing
+required name. Defaults must be nonnegative `Length` values in layout
+range, even when overridden. The [binding tests](lengths_test.go) cover
+both argument orders, concurrent reuse and full-precision conversions.
+
+**Compatibility.** Named block formatters reserve the global
+`length_params`. Rename any unrelated use before selecting an existing
+script. Omission and `()` keep `r.params` absent and allow the shorter
+`mod.BlockFormatter()` call. Any nonempty tuple requires the plan, even
+when every parameter has a default. Use `plan.BindLengths()` to request
+just those defaults. The separate two-block entry point ignores this export.
+
+The bridge accepts typed arguments from its Go caller. In TySE,
+`data-tyse-param-length--indent="4mm"` on the marked host supplies
+`indent`. Every implementation selected for that markup must accept the
+supplied names. See the [HTML binding rules](../tyse-api/doc/EXT-CALL-LENGTHS.md#recognising-attributes)
+for the reserved prefix and literal grammar.
+
+The [labelled formatter](testdata/labelled_lengths.star) uses the gap
+between columns when a row fits and between blocks when they stack.
+The [authored test](labelled_lengths_test.go) binds two entries from one
+plan. At 330 px the 12 px default fits a row and the 20 px override
+produces a stack. Both entries fit a row at 360 px.
 
 ### From styled HTML to a page
 
@@ -184,13 +273,13 @@ GOWORK=off go test -mod=readonly . -run '^Test(Authored|Glossary)' -count=1 -v
 
 ## Two-block formatters
 
-For compatibility with scripts that take exactly two ordered items and
-a host-supplied gap, call `Module.TwoBlockFormatter` after evaluation.
-This entry point needs no `inputs` declaration and keeps the runtime's
-default step policy. The factory has type
+For scripts that take exactly two ordered items and a host-supplied gap,
+call `Module.TwoBlockFormatter` after evaluation. It ignores `inputs` and `length_params`
+and uses the configured `MaxSteps`, including the unlimited default.
+The factory has type
 `func(gap float32) compose.ContainerFormatter`. Reuse it for
 multiple occurrences, each with its own gap in CSS pixels. Each callback also
-implements `compose.IntrinsicFormatter`. Both entry points take scripts
+implements `compose.IntrinsicFormatter`. All entry points take scripts
 supplied by the Go application.
 
 ```go
@@ -218,10 +307,16 @@ from each fresh request, not from a previous trial.
 | --- | --- |
 | `r.width` | Containing width for measurement (zero allowed), resolved content width for composition (positive). Both are `Length` values. |
 | `r.items` | Tuple of opaque `Content` handles in source order. Slots remain distinct even for the same input. |
-| `r.args` | Named roles for `BlockFormatter` only. The view and its handles expire on return. |
-| `r.params.gap` | Read-only `Length` for this occurrence, available only with `TwoBlockFormatter`. |
+| `r.args` | Named content roles from `inputs`. The view and its handles expire on return. |
+| `r.params` | Read-only view for a nonempty `length_params` tuple. The view expires on return. Retrieved `Length` values remain usable. `TwoBlockFormatter` supplies only `r.params.gap`. |
 | `r.intrinsic(item)` | Measure a supplied input at `r.width` without consuming it. Available in both callbacks. |
 | `r.layout_at(item, width)` | Composition only. Request a complete native layout at a positive `Length` and return a `Box`. |
+
+Both callbacks see the same bound distances throughout retries. Lengths
+consume no entries in `r.items`. A content role and a parameter called
+`gap` are accessible independently as `r.args.gap` and `r.params.gap`.
+Read a length from the view during the callback. Saving the view itself
+does not extend its lifetime.
 
 Requests, handles and borrowed methods expire on return, even on failure.
 Widths and finished boxes retain their values. You may discard trial layouts,
@@ -300,9 +395,11 @@ of the definition with `compose.extent(left, gutter, px(0))`. It uses
 that origin both for the remaining width and for intrinsic bounds.
 The adapter rejects a packed width that differs from the offer.
 
-The factory returns an error matching `tysestar.ErrLookup` for a missing or
-non-callable export. Argument mismatches surface only when invoked. A negative
-or non-finite gap matches `compose.ErrInvalidRequest` at invocation. Wrong
+The module methods return an error matching `tysestar.ErrLookup` for a
+missing required export or a non-callable callback. `BlockFormatterPlan` checks
+the declarations before binding. Callback parameter mismatches surface
+only when invoked. For `TwoBlockFormatter`, a negative or non-finite gap
+matches `compose.ErrInvalidRequest` at invocation. Wrong
 result types, unrepresentable extents and incorrect host widths match
 `compose.ErrInvalidExtensionOutput`.
 A native service failure aborts the trial and preserves its cause alongside
@@ -342,6 +439,11 @@ wrapped labels, retained paragraphs, text bounds and an overflowing word.
 They do not require application integration, pagination or PDF output.
 
 ## Development
+
+For examples of extending the Go bindings, see the internal guides for
+[lengths](internal/dimen/README.md), [boxes](internal/boxes/README.md) and
+[formatter requests](internal/formatter/README.md). Their Go examples
+belong in test files inside this module's import boundary.
 
 Use Go 1.27.4 or newer. The local replacements in [go.mod](go.mod) expect
 sibling checkouts of `tyse-api`, `arithm`, `cords`, `css-box-layout`, `khipu`,

@@ -1,4 +1,15 @@
 // Package tysestar evaluates Starlark modules for TySE extensions.
+//
+// Use [Runtime.Eval] with trusted source bytes, then [Module.Call] to invoke
+// a global by name. Scripts have unit constructors, compose operations and
+// declarations for block roles and length parameters. The runtime has no module loader.
+//
+// For named content, set a positive [Config.MaxSteps] before evaluation
+// and pass the result of [Module.BlockFormatter] to the extension service.
+// For named lengths, use [Module.BlockFormatterPlan] and bind each occurrence.
+// For two ordered items with a host-supplied gap, use [Module.TwoBlockFormatter].
+// The step budget applies separately to initialization and each callback.
+// It does not bound compilation time, memory use or synchronous Go calls.
 package tysestar
 
 import (
@@ -10,10 +21,11 @@ import (
 	"go.starlark.net/syntax"
 )
 
-// Errors returned by the runtime can be classified with errors.Is.
 var (
+	// ErrStepLimit indicates that the operation reached its interpreter step budget.
 	ErrStepLimit = errors.New("Starlark step limit reached")
-	ErrLookup    = errors.New("Starlark entry point unavailable")
+	// ErrLookup indicates a missing export or a non-callable entry point.
+	ErrLookup = errors.New("Starlark entry point unavailable")
 )
 
 // Config controls each evaluation and call independently.
@@ -39,8 +51,9 @@ type Module struct {
 	globals starlark.StringDict
 }
 
-// Eval evaluates trusted Starlark source in an isolated module. The filename
-// labels diagnostics only. No module loader is installed.
+// Eval runs trusted Starlark source and freezes the resulting globals.
+// The filename labels diagnostics only. A load statement fails at evaluation.
+// Interpreter errors retain their traceback and unwrap to [starlark.EvalError].
 func (r *Runtime) Eval(ctx context.Context, filename string, src []byte) (*Module, error) {
 	return run(ctx, r.config, filename, func(thread *starlark.Thread) (*Module, error) {
 		// ExecFileOptions freezes the globals after module initialization.
@@ -53,7 +66,9 @@ func (r *Runtime) Eval(ctx context.Context, filename string, src []byte) (*Modul
 }
 
 // Call invokes a module-level function with positional arguments on a fresh
-// thread. Missing and non-callable globals return errors matching ErrLookup.
+// thread. Missing and non-callable globals return errors matching [ErrLookup].
+// Use [errors.Is] to check for [ErrStepLimit] or context cancellation.
+// The caller supplies the arguments directly and owns any mutable values.
 func (m *Module) Call(ctx context.Context, name string, args ...starlark.Value) (starlark.Value, error) {
 	return run(ctx, m.config, name, func(thread *starlark.Thread) (starlark.Value, error) {
 		fn, err := m.lookup(name)

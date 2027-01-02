@@ -93,12 +93,18 @@ func TestBlockFormatterLifetime(t *testing.T) {
 	// view, tuple, service method or result.
 	const src = `
 inputs = (blocks.one_or_more("entries"),)
+length_params = (params.length("gap", default=px(12)),)
 def intrinsic(r):
+    retain(r.params, r.params.gap)
+    if saved() == None:
+        save(r.args, r.args.entries, r.intrinsic)
+        return r.intrinsic(r.args.entries[0])
     if r.width == px(1):
         save(r.args, r.args.entries, r.intrinsic)
         fail("abort measurement")
     return r.intrinsic(saved()[1][0])
 def compose_box(r):
+    retain(r.params, r.params.gap)
     if r.width == px(2):
         return r.layout_at(saved()[1][0], r.width)
     box = r.layout_at(r.args.entries[0], r.width)
@@ -109,6 +115,16 @@ def compose_box(r):
 `
 	var saved starlark.Value = starlark.None
 	env := predeclared()
+	var params starlark.HasAttrs
+	var gap starlark.HasAttrs
+	env["retain"] = starlark.NewBuiltin("retain", func(_ *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, _ []starlark.Tuple) (starlark.Value, error) {
+		if params == args[0] {
+			t.Error("reused a previous request's parameter view")
+		}
+		params = args[0].(starlark.HasAttrs)
+		gap = args[1].(starlark.HasAttrs)
+		return starlark.None, nil
+	})
 	env["save"] = starlark.NewBuiltin("save", func(_ *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, _ []starlark.Tuple) (starlark.Value, error) {
 		saved = args
 		return starlark.None, nil
@@ -123,11 +139,17 @@ def compose_box(r):
 	if err != nil {
 		t.Fatal(err)
 	}
-	factory := checkedBlocks(t, &Module{config: cfg, globals: globals})
+	factory := lengthFactory(t, checkedPlan(t, &Module{config: cfg, globals: globals}))
 	service := gentiumService(t)
 	exec, host := bindBlocks(t, factory, compose.ExecutionConfig{Services: []*compose.LayoutService{service}}, prepareParagraph(t, service, "Same", 400))
 	checkExpired := func() {
 		t.Helper()
+		if _, err := params.Attr("gap"); !errors.Is(err, formatter.ErrClosed) || len(params.AttrNames()) != 0 {
+			t.Errorf("saved parameter view: %v, %v", params.AttrNames(), err)
+		}
+		if px, err := gap.Attr("px"); err != nil || px != starlark.Float(12) {
+			t.Errorf("detached length: %v, %v", px, err)
+		}
 		values := saved.(starlark.Tuple)
 		if _, err := values[0].(starlark.HasAttrs).Attr("entries"); !errors.Is(err, formatter.ErrClosed) {
 			t.Errorf("saved view: %v", err)
@@ -136,6 +158,11 @@ def compose_box(r):
 			t.Errorf("saved method: %v", err)
 		}
 	}
+	q := layout.ContainerRequest{Width: 360}
+	if _, err := exec.Intrinsic(t.Context(), host, q); err != nil {
+		t.Fatal(err)
+	}
+	checkExpired()
 	if _, err := exec.Intrinsic(t.Context(), host, layout.ContainerRequest{Width: 1}); err == nil || !strings.Contains(err.Error(), "abort measurement") {
 		t.Fatalf("expected failed measurement, got %v", err)
 	}
@@ -143,7 +170,7 @@ def compose_box(r):
 	if _, err := exec.Compose(t.Context(), host, layout.ContainerRequest{Width: 2}); !errors.Is(err, compose.ErrInvalidContent) {
 		t.Fatalf("layout accepted a handle from a failed measurement: %v", err)
 	}
-	q := layout.ContainerRequest{Width: 360}
+	checkExpired()
 	if _, err := exec.Compose(t.Context(), host, q); err != nil {
 		t.Fatal(err)
 	}
@@ -151,6 +178,7 @@ def compose_box(r):
 	if _, err := exec.Intrinsic(t.Context(), host, q); !errors.Is(err, compose.ErrInvalidContent) {
 		t.Fatalf("measurement accepted a handle from composition: %v", err)
 	}
+	checkExpired()
 	rejectComposition(t, exec, host, content.ErrIncompleteComposition)
 }
 
@@ -174,12 +202,13 @@ func TestBlockFormatterWorkLimit(t *testing.T) {
 func TestBlockFormatterInterruption(t *testing.T) {
 	const src = `
 inputs = (blocks.one("body"),)
+length_params = (params.length("threshold", default=px(100)),)
 def intrinsic(r):
     for i in range(10000):
         pass
     return r.intrinsic(r.args.body)
 def compose_box(r):
-    if r.width == px(100):
+    if r.width == r.params.threshold:
         print("cancel")
     return r.layout_at(r.args.body, r.width)
 `
@@ -190,7 +219,7 @@ def compose_box(r):
 	if err != nil {
 		t.Fatal(err)
 	}
-	exec, host := bindBlocks(t, checkedBlocks(t, m), compose.ExecutionConfig{}, fixedItems(t)[0])
+	exec, host := bindBlocks(t, lengthFactory(t, checkedPlan(t, m)), compose.ExecutionConfig{}, fixedItems(t)[0])
 	q := layout.ContainerRequest{Width: 100}
 	_, measureErr := exec.Intrinsic(ctx, host, q)
 	_, composeErr := exec.Compose(ctx, host, q)

@@ -1,4 +1,8 @@
 // Package boxes binds finished TySE allocations to Starlark.
+//
+// Install [Builtins] in the compose namespace to let scripts create spacers
+// and pack boxes. Use [WrapAtWidth] for a child issued by a layout service
+// and [Unwrap] to recover the native tree from a script result.
 package boxes
 
 import (

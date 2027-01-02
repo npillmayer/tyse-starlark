@@ -15,7 +15,9 @@ import (
 // Each call to the factory binds a gap in CSS pixels. A negative or non-finite
 // gap fails at invocation with [compose.ErrInvalidRequest].
 // The returned formatter also implements [compose.IntrinsicFormatter].
-// Occurrences share the frozen module, not their requests or layout results.
+// Occurrences share the frozen module. Each callback gets fresh handles.
+// This entry point ignores inputs and length_params and permits a zero step
+// limit. For declared roles and lengths, use [Module.BlockFormatterPlan].
 func (m *Module) TwoBlockFormatter() (func(gap float32) compose.ContainerFormatter, error) {
 	if err := m.checkFormatterExports(); err != nil {
 		return nil, err

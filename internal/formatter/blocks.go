@@ -49,7 +49,8 @@ type Inputs struct {
 	roles []blockRole
 }
 
-// ParseInputs checks the frozen inputs export once, before binding any hosts.
+// ParseInputs validates a nonempty tuple of role declarations from [BlockBuiltins].
+// Check that the module exported inputs before passing its value here.
 func ParseInputs(value starlark.Value) (Inputs, error) {
 	tuple, ok := value.(starlark.Tuple)
 	if !ok {
@@ -69,31 +70,40 @@ func ParseInputs(value starlark.Value) (Inputs, error) {
 		return Inputs{}, fmt.Errorf("inputs: %w", err)
 	}
 	for _, role := range roles {
-		// The shared grammar has already checked the spelling. Let the
-		// interpreter decide which words are reserved in attribute position.
-		if _, err := (&syntax.FileOptions{}).ParseExpr("inputs", "args."+role.name, 0); err != nil {
+		if isKeyword(role.name) {
 			return Inputs{}, fmt.Errorf("inputs: role %q is a Starlark keyword", role.name)
 		}
 	}
 	return Inputs{spec, roles}, nil
 }
 
-// Binding describes one occurrence. Two-block scripts supply a gap instead
-// of named inputs. Neither form holds any borrowed handles or services.
+// The API has already checked the spelling of role and parameter names.
+// Let the interpreter decide which words are reserved in attribute position.
+func isKeyword(name string) bool {
+	_, err := (&syntax.FileOptions{}).ParseExpr("attribute", "r."+name, 0)
+	return err != nil
+}
+
+// Binding describes one occurrence. The zero value binds two ordered items
+// with a zero gap. Set Gap in CSS pixels or use [Inputs.WithSlots] for named
+// roles. Neither form holds any borrowed handles or services.
 type Binding struct {
 	Gap          float32
+	params       Parameters
 	roles        []blockRole
 	slots        signature.Slots
 	invalidSlots bool
 }
 
-// WithSlots also handles direct callers of NewFormatter. Check the declaration
-// once here, since identical ranges can represent different cardinalities.
-func (in Inputs) WithSlots(slots signature.Slots) Binding {
-	return Binding{roles: in.roles, slots: slots, invalidSlots: !slots.Matches(in.Spec)}
+// WithSlots pairs content slots with the occurrence's lengths. Use [Binding.CheckCount]
+// before opening each callback request. It reports a mismatched signature
+// even if the slot ranges happen to agree.
+func (in Inputs) WithSlots(slots signature.Slots, params Parameters) Binding {
+	return Binding{roles: in.roles, slots: slots, params: params, invalidSlots: !slots.Matches(in.Spec)}
 }
 
-// CheckCount checks the callback against the bound occurrence.
+// CheckCount checks the signature and actual item count for the named callback.
+// A mismatch returns an error matching [compose.ErrInvalidContent].
 func (b Binding) CheckCount(export string, count int) error {
 	if b.roles == nil {
 		if count != 2 {
@@ -107,8 +117,9 @@ func (b Binding) CheckCount(export string, count int) error {
 	return nil
 }
 
-// arguments borrows the same handles as request.items for just this callback.
+// arguments provides a read-only view of either content or lengths for one callback.
 type arguments struct {
+	kind   string
 	scope  *Scope
 	names  []string
 	values starlark.StringDict
@@ -116,6 +127,7 @@ type arguments struct {
 
 func (b Binding) arguments(scope *Scope) (*arguments, error) {
 	args := &arguments{
+		kind:   "BlockArguments",
 		scope:  scope,
 		names:  make([]string, len(b.roles)),
 		values: make(starlark.StringDict, len(b.roles)),
@@ -138,11 +150,11 @@ func (b Binding) arguments(scope *Scope) (*arguments, error) {
 	return args, nil
 }
 
-func (*arguments) Type() string          { return "BlockArguments" }
-func (*arguments) String() string        { return "<BlockArguments>" }
-func (*arguments) Freeze()               {}
-func (*arguments) Truth() starlark.Bool  { return starlark.True }
-func (*arguments) Hash() (uint32, error) { return 0, fmt.Errorf("unhashable: BlockArguments") }
+func (a *arguments) Type() string          { return a.kind }
+func (a *arguments) String() string        { return "<" + a.kind + ">" }
+func (*arguments) Freeze()                 {}
+func (*arguments) Truth() starlark.Bool    { return starlark.True }
+func (a *arguments) Hash() (uint32, error) { return 0, fmt.Errorf("unhashable: %s", a.kind) }
 
 func (a *arguments) AttrNames() []string {
 	if a.scope.owner == nil {

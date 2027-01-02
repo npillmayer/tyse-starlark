@@ -82,6 +82,8 @@ const sectionFrames = `<style>
 </style><body>
 <template id="wide" data-type="page"><div class="sheet">
     <div class="frame" style="width:360px"></div></div></template>
+<template id="entry" data-type="page"><div class="sheet">
+    <div class="frame" style="width:330px"></div></div></template>
 <template id="narrow" data-type="page"><div class="sheet">
     <div class="frame" style="width:160px"></div></div></template>
 <template id="compact" data-type="page"><div class="sheet">

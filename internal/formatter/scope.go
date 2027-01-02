@@ -1,8 +1,9 @@
 // Package formatter binds borrowed inputs to a single Starlark invocation.
 //
-// For each trial, open a fresh [Scope] with [Binding.MeasureRequest] or
-// [Binding.ComposeRequest] and defer [Scope.Close]. Pass the request to the script
-// and check [Scope.CallError] before accepting its result.
+// Use [ParseInputs] and [Inputs.WithSlots] for named roles. For each callback,
+// check [Binding.CheckCount], then open a fresh [Scope] with [Binding.MeasureRequest]
+// or [Binding.ComposeRequest] and defer [Scope.Close]. Pass the request to the
+// script and check [Scope.CallError] before accepting its result.
 // Closing the scope invalidates requests, named arguments and saved methods.
 // Native inputs and the immutable width pairs returned by [WrapWidths] survive.
 //

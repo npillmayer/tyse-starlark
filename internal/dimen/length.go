@@ -1,4 +1,9 @@
 // Package dimen binds absolute lengths to Starlark.
+//
+// [Builtins] supplies the mm, cm, inch, bp and px constructors. Use
+// [FromPixels] for native inputs and [Length.Pixels] to read them back.
+// Lengths can be negative. Check sign and range before converting a value
+// to a float32 layout dimension.
 package dimen
 
 import (
@@ -8,6 +13,7 @@ import (
 	"math"
 	"slices"
 
+	"github.com/npillmayer/tyse-api/length"
 	"go.starlark.net/starlark"
 )
 
@@ -22,7 +28,7 @@ var (
 
 func finite(n float64) bool { return !math.IsNaN(n) && !math.IsInf(n, 0) }
 
-// FromPixels rejects non-finite lengths before they can enter comparisons.
+// FromPixels constructs a length from finite CSS pixels and normalizes signed zero.
 func FromPixels(px float64) (Length, error) {
 	if !finite(px) {
 		return Length{}, fmt.Errorf("length must be finite")
@@ -36,31 +42,48 @@ func FromPixels(px float64) (Length, error) {
 // Pixels returns the length in CSS pixels without narrowing it for layout.
 func (l Length) Pixels() float64 { return l.px }
 
-func (l Length) String() string       { return fmt.Sprintf("px(%g)", l.px) }
-func (Length) Type() string           { return "Length" }
-func (Length) Freeze()                {}
+// FromValue preserves the full precision of a validated extension parameter.
+func FromValue(v length.Value) Length { return Length{px: v.Pixels()} }
+
+// String expresses the length in CSS pixels regardless of its original unit.
+func (l Length) String() string { return fmt.Sprintf("px(%g)", l.px) }
+
+// Type returns the Starlark type name shared by all absolute units.
+func (Length) Type() string { return "Length" }
+
+// Freeze has no effect because a Length is immutable.
+func (Length) Freeze() {}
+
+// Truth reports whether the distance is nonzero.
 func (l Length) Truth() starlark.Bool { return starlark.Bool(l.px != 0) }
 
+// Hash uses the stored pixel value so equal lengths in different units
+// address the same Starlark dictionary entry.
 func (l Length) Hash() (uint32, error) {
 	bits := math.Float64bits(l.px)
 	return uint32(bits) ^ uint32(bits>>32), nil
 }
 
+// Cmp compares exact pixel values. Starlark supplies another [Length]
+// after checking the operand types.
 func (l Length) Cmp(other starlark.Value, _ int) (int, error) {
 	return cmp.Compare(l.px, other.(Length).px), nil
 }
 
 // Both constructor and attribute conversions use the same scale factors.
 var pixelsPerUnit = map[string]float64{
-	"bp":   96 / 72.0,
-	"cm":   96 / 2.54,
-	"inch": 96,
-	"mm":   96 / 25.4,
+	"bp":   length.PixelsPerPoint,
+	"cm":   length.PixelsPerCentimeter,
+	"inch": length.PixelsPerInch,
+	"mm":   length.PixelsPerMillimeter,
 	"px":   1,
 }
 
+// AttrNames lists the supported unit names in alphabetical order.
 func (Length) AttrNames() []string { return slices.Sorted(maps.Keys(pixelsPerUnit)) }
 
+// Attr returns the distance in the named unit as a Starlark float.
+// An unknown unit returns (nil, nil) for Starlark's attribute lookup.
 func (l Length) Attr(name string) (starlark.Value, error) {
 	scale, ok := pixelsPerUnit[name]
 	if !ok {
